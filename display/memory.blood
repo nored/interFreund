@@ -1,0 +1,90 @@
+namespace display
+
+/// Linux has already excluded firmware RAM from MemTotal. CMA pages can
+/// hold movable allocations, so the two CMA readings are never added to or
+/// subtracted from MemAvailable as a separate pool of physical memory.
+@derive(Copy)
+priv struct Memory {
+    total: u64, available: u64, cma: u64, free_cma: u64
+}
+
+priv const KIB_PER_MIB: u64 = 1024
+priv const LOW_KIB: u64 = 30 * KIB_PER_MIB
+
+priv fn readings(info: str, limit: u64, used: u64) -> Memory {
+    let total = field_value(info, "MemTotal:")
+    let room = field_value(info, "MemAvailable:")
+    if room != std.u64.MAX { room = std.num.min(room, total) }
+    // A cgroup ceiling can be smaller than the host figures in /proc.
+    if limit != std.u64.MAX && used != std.u64.MAX {
+        room = std.num.min(room, limit.saturating_sub(used) / 1024)
+    }
+    Memory { total, available: room, cma: field_value(info, "CmaTotal:"), free_cma: field_value(info, "CmaFree:") }
+}
+
+priv fn counter(path: str) -> u64 needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) ?? return std.u64.MAX
+    std.num.parse_u64(raw.trim()) ?? std.u64.MAX
+}
+
+priv fn memory() -> Memory needs { std.sys.Fs } {
+    let limit = counter("/sys/fs/cgroup/memory.max")
+    let used = std.u64.MAX
+    if limit != std.u64.MAX {
+        used = counter("/sys/fs/cgroup/memory.current")
+        // The cgroup counts cached files against the limit. Do not restart
+        // a healthy renderer simply because Linux cached the executable.
+        let inactive = field_value(std.sys.Fs.read_text("/sys/fs/cgroup/memory.stat") ?? "", "inactive_file ")
+        if used != std.u64.MAX && inactive < used { used -= inactive }
+    }
+    readings(std.sys.Fs.read_text("/proc/meminfo") ?? "", limit, used)
+}
+
+priv fn report(value: u64) -> str {
+    if value == std.u64.MAX { "unknown" } else { "$value" }
+}
+
+/// One-second samples span renderer restarts. Emit a summary after the
+/// first minute and once per quarter hour, without writing another file.
+@derive(Copy)
+priv struct Samples {
+    lowest: u64 = std.u64.MAX
+    cma_lowest: u64 = std.u64.MAX
+    rss_highest: u64 = 0
+    next: u64 = 0
+}
+
+priv fn record(mut samples: Samples, m: Memory, rss: u64, now: u64) -> bool {
+    if samples.next == 0 { samples.next = now + 60 }
+    samples.lowest = std.num.min(samples.lowest, m.available)
+    samples.cma_lowest = std.num.min(samples.cma_lowest, m.free_cma)
+    if rss != std.u64.MAX { samples.rss_highest = std.num.max(samples.rss_highest, rss) }
+    if now < samples.next { return false }
+    samples.next = now + 900
+    true
+}
+
+priv fn rss_limit(m: Memory) -> u64 {
+    std.num.min(m.total / 2, 208 * KIB_PER_MIB)
+}
+
+/// Leave room for two shared buffers and Linux services. When fewer than
+/// two screenfuls remain free in CMA, allow another frame for migration.
+/// A low CmaFree alone never terminates a renderer.
+priv fn reserve(m: Memory, frame_kib: u64) -> u64 {
+    let tight = m.cma != std.u64.MAX && m.cma > 0 && m.free_cma < 2 * frame_kib
+    LOW_KIB + 2 * frame_kib + if tight { frame_kib } else { 0 }
+}
+
+priv fn heap_mib(m: Memory, frame_kib: u64) -> u64 {
+    if m.available == std.u64.MAX { return 48 }
+    let headroom = m.available.saturating_sub(reserve(m, frame_kib))
+    // Target half the renderer budget for scripts, with a 16 MiB floor.
+    // Layout, decoded images, raster surfaces and networking also need RAM.
+    std.num.clamp(std.num.min(headroom, rss_limit(m)) / (2 * KIB_PER_MIB), 16, 96)
+}
+
+priv fn can_capture(m: Memory, frame_kib: u64) -> bool {
+    // Defer optional full-frame readback and PNG encoding under pressure.
+    m.available != std.u64.MAX && m.available >= reserve(m, frame_kib) + 3 * frame_kib
+}

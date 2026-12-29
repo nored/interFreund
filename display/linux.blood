@@ -1,0 +1,78 @@
+namespace display
+
+@repr(C)
+priv struct Address { family: u16 = 1, bytes: [u8; 108] = [0; 108] }
+
+@repr(C) @derive(Copy)
+priv struct Message {
+    name: u64 = 0, name_size: u64 = 0, vector: u64, count: u64 = 1
+    control: u64, size: u64 = 24, flags: u64 = 0
+}
+
+@repr(C) @derive(Copy)
+priv struct Time { seconds: u64 = 0, nanos: u64 = 0 }
+
+priv extern service Linux {
+    fn socket(family: i32, kind: i32, protocol: i32) -> i32 = "socket";
+    fn connect(fd: i32, addr: Address, size: u32) -> i32 = "connect";
+    fn send(fd: i32, bytes: [u8], flags: i32) -> i64 = "send";
+    fn recv(fd: i32, mut bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "recv";
+    fn sendmsg(fd: i32, message: Message, flags: i32) -> i64 = "sendmsg";
+    fn close(fd: i32) -> i32 = "close";
+    fn buffer(name: std.ffi.CStr, flags: u32) -> i32 = "memfd_create";
+    fn resize(fd: i32, size: u64) -> i32 = "ftruncate";
+    fn write_at(fd: i32, bytes: [u8], offset: u64) -> i64 = "pwrite";
+    fn read_at(fd: i32, mut bytes: [u8], offset: u64) -> i64 = "pread";
+    fn allocate(size: u64) -> std.ffi.MutPtr<u64> = "malloc";
+    fn fill(ptr: std.ffi.MutPtr<u64>, data: [u8]) -> std.ffi.MutPtr<u64> = "memcpy";
+    fn free(ptr: std.ffi.MutPtr<u64>) = "free";
+    fn pause(micros: u32) -> i32 = "usleep";
+    fn clock(id: i32, mut result: Time) -> i32 = "clock_gettime";
+}
+
+priv fn uptime() -> u64 needs { Linux } {
+    let t = Time {}
+    let _ = Linux.clock(1, mut t)
+    t.seconds
+}
+
+priv fn connect_local(path: str, kind: i32) -> i32 needs { Linux } {
+    if path.is_empty() || path.len() >= 108 { return -1 }
+    let addr = Address {}
+    for i in 0..path.len() { addr.bytes[i] = path.byte(i) }
+    if path.starts_with("@") { addr.bytes[0] = 0 }
+    let fd = Linux.socket(1, kind | 0x80000, 0)
+    if fd < 0 { return -1 }
+    if Linux.connect(fd, addr, 2 + path.len().to_u32()) != 0 {
+        let _ = Linux.close(fd)
+        return -1
+    }
+    fd
+}
+
+priv fn notify(path: str, text: str) needs { Linux } {
+    let fd = connect_local(path, 2)
+    if fd >= 0 {
+        let _ = Linux.send(fd, text, 0x4040)
+        let _ = Linux.close(fd)
+    }
+}
+
+/// Send wl_shm.create_pool and its descriptor in a single Linux sendmsg call.
+/// The 56 bytes hold an iovec, the four Wayland words and one SCM_RIGHTS record.
+priv fn share_pool(socket: i32, fd: i32, size: u32) -> bool needs { Linux } {
+    let data = Linux.allocate(56)
+    if data.is_null() { return false }
+    defer Linux.free(data)
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(data.raw() + 16)
+    b.push_u64_le(16)
+    b.push_u64_le(5 | (16u64 << 48))
+    b.push_u64_le(10 | (size.to_u64() << 32))
+    b.push_u64_le(20)
+    b.push_u64_le(1 | (1u64 << 32))
+    b.push_u64_le(fd.to_u64())
+    if b.len() != 56 { return false }
+    let _ = Linux.fill(data, b)
+    Linux.sendmsg(socket, Message { vector: data.raw(), control: data.raw() + 32 }, 0x4000) == 16
+}

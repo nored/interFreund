@@ -1,0 +1,170 @@
+namespace web
+
+/// Ignore spacing and formatting characters in the laid out text.
+priv fn has_ink(bytes: [u8]) -> bool {
+    for i in 0..bytes.len() {
+        if bytes[i] & 0xc0 == 0x80 { continue }
+        let c = paint.letter_at(bytes,i)
+        if c <= 32 || (c >= 127 && c <= 160) || c == 0xad || c == 0x1680 || c == 0x3000 || c == 0xfeff { continue }
+        if (c >= 0x2000 && c <= 0x200f) || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) { continue }
+        return true
+    }
+    false
+}
+
+priv fn background_image(s: css.ComputedStyle) -> bool {
+    for layer in s.bg_layers { if !(layer.image is .None) { return true } }
+    false
+}
+
+/// Visibility is inherited and a child may override it. Opacity applies
+/// to the whole group, including positioned children.
+priv fn content_visible(h: Host, b: u32) -> bool {
+    let at = b
+    while at != layout.NONE && at != 0 {
+        let id = box_style(h,at)
+        if id < h.view.styles.pool.len() {
+            let s: view css.ComputedStyle = h.view.styles.pool[id]
+            if s.opacity <= 0.0 || s.content_visibility_hidden { return false }
+            let x: view layout.LBox = h.view.tree.boxes[at]
+            if h.view.styles.position_clip(id,x.w,x.h) is .Some(clip) && clip.is_empty() { return false }
+            if at == b && !(h.view.styles.texts[s.text].visibility is .Visible) { return false }
+        }
+        at = h.view.tree.boxes[at].parent
+    }
+    true
+}
+
+priv fn visible_piece(h: Host, b: u32, owner: u32, inline: bool, r: base.Rect, screen: base.Rect) -> bool {
+    if r.is_empty() || !content_visible(h,b) { return false }
+    let area = clipped_rect(h,IntersectionObserver {},owner,inline,r,layout.NONE,screen) ?? return false
+    area.w > 0.0 && area.h > 0.0
+}
+
+/// Read the same layout the painter uses. A container's size and solid
+/// colour alone say nothing about whether the document is populated.
+priv fn viewport_content(h: Host, screen: base.Rect) -> bool {
+    for b in 0u32..h.view.tree.boxes.len().to_u32() {
+        let x: view layout.LBox = h.view.tree.boxes[b]
+        if b != 0 && x.style < h.view.styles.pool.len() && !(x.kind is .Text | .Inline | .Break | .WordBreak) {
+            let image = background_image(h.view.styles.pool[x.style])
+            let button = x.node.is_some() && h.doc.is_element(x.node,base.atom.BUTTON)
+            if !image && x.node.is_some() && h.doc.is_element(x.node,base.atom.IFRAME) { continue }
+            if image || button || x.kind is .Replaced {
+                // A background propagated to the canvas can fill the screen
+                // even when an empty body's own height is zero.
+                if image && x.node.is_some() && x.pseudo is .None &&
+                    (h.doc.is_element(x.node,base.atom.HTML) || h.doc.is_element(x.node,base.atom.BODY)) &&
+                    content_visible(h,b) { return true }
+                let rect = base.Rect { x: 0.0, y: 0.0, w: x.w, h: x.h }
+                if visible_piece(h,b,b,false,rect,screen) { return true }
+            }
+        }
+        // Inline boxes have no independent coordinates. Visit each of
+        // their fragments once, relative to the block that owns the line.
+        for line in x.lines_from..x.lines_to {
+            let row = h.view.tree.lines[line]
+            for k in row.from..row.to {
+                let f = h.view.tree.frags[k]
+                if f.box >= h.view.tree.boxes.len() || f.w <= 0.0 || f.h <= 0.0 { continue }
+                let part: view layout.LBox = h.view.tree.boxes[f.box]
+                if part.style >= h.view.styles.pool.len() { continue }
+                let style: view css.ComputedStyle = h.view.styles.pool[part.style]
+                if part.kind is .Text {
+                    let text: view css.TextStyle = h.view.styles.texts[style.text]
+                    if text.size <= 0.0 || text.color.a == 0 || f.text_to <= f.text_from { continue }
+                    if !has_ink(h.view.tree.text.view_range(f.text_from.to_u64(),f.text_to.to_u64())) { continue }
+                } else if !(part.kind is .Inline) || !background_image(style) { continue }
+                let rect = base.Rect { x: f.x, y: f.y, w: f.w, h: f.h }
+                if visible_piece(h,f.box,b,true,rect,screen) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// An iframe can be the entire page or just an empty wrapper. Inspect
+/// its visible document only if the surrounding page has no content.
+priv fn document_content(mut h: Host, depth: u32) -> bool {
+    let screen = seen_window(mut h,0) ?? return false
+    if screen.is_empty() { return false }
+    if viewport_content(h,screen) { return true }
+    if h.view.frames.is_empty() || depth >= MAX_FRAME_DEPTH { return false }
+    let parent = h.at
+    for child in 1u32..h.documents() {
+        if frame_view(h,child).parent != parent || inactive_frame(h,child) { continue }
+        let owner = frame_view(h,child).owner
+        if owner.ix >= h.view.tree.of_node.len() { continue }
+        let b = h.view.tree.of_node[owner.ix]
+        if b == layout.NONE || !content_visible(h,b) { continue }
+        h.enter(child)
+        h.layout_for("frame")
+        tree_in_order(mut h)
+        let visible = document_content(mut h,depth+1)
+        h.enter(parent)
+        if visible { return true }
+    }
+    false
+}
+
+/// A subtree hidden by display:none can have no boxes or descendant
+/// styles. Walk up to the element that suppressed it.
+priv fn concealed(h: Host, element: base.NodeId) -> bool {
+    let at = element
+    while at.is_some() && at != h.doc.root {
+        let id = css.style_id(h.view.styles,at,.None)
+        if id < h.view.styles.pool.len() {
+            let s: view css.ComputedStyle = h.view.styles.pool[id]
+            if s.display is .None || s.content_visibility_hidden || s.opacity <= 0.0 { return true }
+            if at == element && !(h.view.styles.texts[s.text].visibility is .Visible) { return true }
+        } else if h.doc.has_attr(at,base.atom.HIDDEN) { return true }
+        at = h.doc.at(at).parent
+    }
+    false
+}
+
+/// Inspect only the connected body. Script source, styles and templates
+/// can outlive a failed app even when all of its content has gone.
+priv fn concealed_content(h: Host) -> bool {
+    let body = Document_body(h.doc,h.doc.root)
+    if body.is_none() { return false }
+    let at = h.doc.next_in(body,body)
+    while at.is_some() {
+        let node: view dom.Node = h.doc.at(at)
+        if node.kind is .Element {
+            let name = node.name
+            if name == base.atom.SCRIPT || name == base.atom.STYLE || name == base.atom.TEMPLATE ||
+                name == base.atom.NOSCRIPT || name == base.atom.TITLE {
+                at = h.doc.next_skipping(at,body)
+                continue
+            }
+            if (name == base.atom.IMG || name == base.atom.VIDEO || name == base.atom.CANVAS ||
+                name == base.atom.SVG) && concealed(h,at) { return true }
+        } else if node.kind is .Text | .CData {
+            if has_ink(std.bytes.of_str(node.text)) && concealed(h,node.parent) { return true }
+        }
+        at = h.doc.next_in(at,body)
+    }
+    false
+}
+
+priv fn opaque_black(bitmap: raster.Bitmap) -> bool {
+    if bitmap.px.is_empty() { return false }
+    let at = 0u64
+    while at < bitmap.px.len() {
+        if std.bytes.load_u32_le(bitmap.px,at) != 0xff000000 { return false }
+        at += 4
+    }
+    true
+}
+
+/// Only inspect the DOM and test pixels when layout found no visible
+/// content. Paint at most once and return the exact frame we checked.
+pub fn Page.content_frame(mut p: Page) -> Option<raster.Bitmap> fails { LoadError } {
+    let clip = p.screenshot_clip(ShotOptions {})?
+    let visible = document_content(mut p.host,0)
+    if !visible && !concealed_content(p.host) { return .None }
+    let frame = p.host.paint(clip,base.WHITE)
+    if !visible && !opaque_black(frame) { return .None }
+    .Some(move frame)
+}

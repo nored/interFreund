@@ -1,0 +1,18 @@
+// interFreund for Linux edge systems
+// Browser libraries from context-dot-dev/blood-browser at 39f121434d48f5cdc2d10a0290a03edb03f775c5.
+//
+// Build on a 64-bit ARM Linux host with BLOOD_CPU=generic for Cortex-A53.
+// blood test display playback renderer engine
+// blood build display.main -o interFreund
+// blood build renderer.main -o interFreund-page
+//
+// See README.md for the renderer path and session configuration.
+// Weston, the system trust store and /etc/localtime come from the host.
+Workspace {
+    toolchain: "0.0.21"
+    members: ["display", "renderer", "engine/*"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

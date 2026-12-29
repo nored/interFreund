@@ -1,0 +1,166 @@
+namespace renderer
+
+priv const MIB: u64 = 1_048_576
+priv const AGENT: str = net.DEFAULT_USER_AGENT
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn zone_name(path: str) -> str {
+    let root = "/usr/share/zoneinfo/"
+    if path.starts_with(root) { path[root.len()..].clone() } else { "UTC" }
+}
+
+priv fn options(w: u32, h: u32, dpi: u32, heap_mib: u64 = 96) -> web.PageOptions {
+    let zoom = if dpi >= 24 && dpi <= 480 { dpi.to_f32() / 96.0 } else { w.to_f32() / 1920.0 }
+    let heap = std.num.clamp(heap_mib, 16, 96) * MIB
+    web.PageOptions {
+        width: w.to_f32() / zoom, height: h.to_f32() / zoom, scale: zoom
+        scripts: true, visuals: true, styles: true
+        script_limit: heap, memory_limit: std.num.max(64 * MIB, 2 * heap)
+    }
+}
+
+priv fn acceptable(p: web.Page) -> bool {
+    let status = p.loaded().status
+    status >= 200 && status < 400 && status != 204 && status != 205
+}
+
+priv fn ready(mut p: web.Page) -> bool {
+    if !acceptable(p) { return false }
+    if (try p.wait(.Load, 20000)).is_err() && !p.host.view.scripts.dom_ready { return false }
+    acceptable(p) && !(p.host.view.phase is .Failed | .Requested)
+}
+
+/// The pipe carries a one byte tag followed by exactly one viewport for a frame.
+/// Blocking on the pipe bounds outstanding work even on a slow compositor.
+priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { std.sys.Stdio, Sound } {
+    let next = 0u64
+    let audio_due = 0u64
+    let audio_bytes = std.bytes.Bytes.new()
+    let phase = 0u64
+    let video_dirty = false
+    let heartbeat = 0u64
+    let empty = false
+    let last_paint = 0u64
+    let last_version = 0u64
+    let last_hash = 0u64
+    let dirty = true
+    let refresh = std.u64.MAX
+    let target = ""
+    loop {
+        let now = std.perf.now_ns()
+        if now >= refresh {
+            let _ = p.goto_timed(target, 40000) ?? return 2
+            refresh = std.u64.MAX
+            last_paint = 0
+        }
+        if p.host.view.phase is .Requested | .Loading | .Failed || last_paint == 0 {
+            if (try std.sys.Stdio.write_out(b"L")).is_err() { return 1 }
+            if p.host.view.phase is .Requested {
+                let until = web.deadline_in(40000)
+                while p.host.view.phase is .Requested { if !p.pump(until) { return 2 } }
+            }
+            if !ready(mut p) { return 2 }
+            // The navigation budget ends here. Scheduled scripts still have
+            // the engine's per-task limit throughout the session.
+            p.host.deadline = std.u64.MAX
+            last_paint = 0
+            empty = false
+            dirty = true
+            refresh = std.u64.MAX
+        }
+        if p.take_refresh(p.top) is .Some(r) {
+            target = r.1.clone()
+            refresh = now + (std.f64.clamp(r.0, 0.0, 86400.0) * 1000000000.0).to_u64()
+        }
+        if now >= heartbeat {
+            if (try std.sys.Stdio.write_out(if empty { b"E" } else { b"H" })).is_err() { return 1 }
+            heartbeat = now + 5 * SECOND
+        }
+        if now >= audio_due || now >= next {
+            let samples: [i32;1920] = [0;1920]
+            let media = p.host.advance_media(now,now >= next,mut samples)
+            if media.0 { video_dirty = true }
+            if now >= audio_due {
+                if media.1 && device.fd >= 0 { output(device,samples,mut audio_bytes,mut phase) }
+                audio_due = if media.1 { now + SECOND/50 } else { std.u64.MAX }
+            }
+        }
+        if now >= next {
+            let motion = video_dirty || !p.host.cssom.anims.is_empty()
+            video_dirty = false
+            if dirty || motion { let _ = p.present() }
+            let version = p.host.doc.version
+            if last_paint == 0 || last_version != version || motion || (dirty && now >= last_paint + SECOND / 4) {
+                let frame = p.content_frame() ?? return 2
+                if frame is .Some(bitmap) {
+                    if bitmap.w != w || bitmap.h != h { return 3 }
+                    let hash = std.bytes.load_u64_le(std.hash.blake3(bitmap.px), 0)
+                    // Even pixel-identical content must cancel the empty timer.
+                    if empty || last_paint == 0 || last_hash != hash {
+                        if (try std.sys.Stdio.write_out(b"F")).is_err() { return 1 }
+                        if (try std.sys.Stdio.write_out(bitmap.px)).is_err() { return 1 }
+                        last_hash = hash
+                    }
+                    empty = false
+                } else {
+                    if !empty && (try std.sys.Stdio.write_out(b"E")).is_err() { return 1 }
+                    empty = true
+                }
+                last_paint = now
+                last_version = version
+                dirty = false
+            }
+            // Leave CPU time for the compositor even on a continuously animated page.
+            next = std.perf.now_ns() + SECOND / 10
+        }
+        if p.pump(std.num.min(next,audio_due)) {
+            dirty = true
+            if audio_due == std.u64.MAX && device.fd >= 0 { audio_due = 0 }
+        }
+    }
+}
+
+pub fn run(url: str, width: u32, height: u32, dpi: u32, cache: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sound } {
+    if width == 0 || height == 0 || width.to_u64() * height.to_u64() > 1920 * 1080 { return 3 }
+    let heap = std.num.parse_u64(std.sys.Env.var("YBROWSER_HEAP_MIB") ?? "96") ?? 96
+    let settings = options(width, height, dpi, heap)
+    let device = speaker()
+    defer { if device.fd >= 0 { let _ = Sound.close(device.fd) } }
+    settings.pcm_output = device.fd >= 0
+    let network = net.Config {
+        user_agent: AGENT, allow_file: false, cache_bytes: std.num.min(settings.script_limit / 16, 4 * MIB), max_body: 16 * MIB
+        cache_dir: cache.clone(), max_per_host: 4
+    }
+    let local = zone_name(std.sys.Fs.resolve("/etc/localtime") ?? "")
+    let zone = std.sys.Fs.read_regular_bounded("/etc/localtime", 1_048_576) ?? std.bytes.Bytes.new()
+    net.with_io(network, { move io =>
+        let page = web.Page.open(move io, settings.clone())
+        defer page.close()
+        if js.date.Zone.parse(local, zone) is .Some(z) {
+            page.host.tools.zone_name = local.clone()
+            page.host.tools.zone = .Some(z.clone())
+        }
+        page.host.tools.agent = AGENT
+        page.host.tools.client_hints = std.json.Value.parse("{\"brands\":[],\"fullVersionList\":[]}") ?? .Null
+        if (try page.goto_timed(url, 40000)).is_err() { return 2u8 }
+        serve(mut page, width, height, device)
+    })
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sound } {
+        let args = std.os.args()
+        if args.len() != 4 { return 3 }
+        let w = std.num.parse_u64(args[0]) ?? return 3
+        let h = std.num.parse_u64(args[1]) ?? return 3
+        let dpi = std.num.parse_u64(args[2]) ?? return 3
+        let line = std.bytes.Bytes.new()
+        while line.len() <= 4112 {
+            let n = std.sys.Stdio.read_in(mut line) ?? return 3
+            if n == 0 { break }
+        }
+        let target = line.to_str() ?? return 3
+        if w > 1920 || h > 1080 || dpi > 480 || target.is_empty() { return 3 }
+        run(target, w.to_u32(), h.to_u32(), dpi.to_u32(), args[3])
+    }
+}

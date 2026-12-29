@@ -1,0 +1,119 @@
+namespace web
+
+priv fn media_notify(mut h: Host, i: u32, kind: str) {
+    if h.o.scripts {
+        h.view.scripts.media_events.push((i,h.html_api.media[i].generation,h.html_api.media[i].node,kind.clone()))
+    }
+}
+
+priv fn clear_media(mut h: Host, i: u32) {
+    let ix = h.html_api.media[i].picture
+    if ix < h.pictures.items.len() { h.pictures.items[ix] = .Broken }
+    h.html_api.media[i].clip = playback.Clip {}
+    h.html_api.media[i].time = 0.0
+    h.html_api.media[i].ended = false
+    h.html_api.media[i].stamp = 0
+    h.html_api.media[i].width = 0
+    h.html_api.media[i].height = 0
+    h.html_api.media[i].frame = std.u64.MAX
+}
+
+priv fn settle_media(mut rt: js.Runtime) {
+    for i in 0..rt.host.html_api.media.len() {
+        if rt.host.html_api.media[i].document != rt.host.at { continue }
+        let .Some(root) = rt.host.html_api.media[i].waiting else { continue }
+        let status = rt.host.html_api.media[i].network
+        let stale = rt.host.html_api.media[i].waiting_for != rt.host.html_api.media[i].generation
+        let playing = rt.host.html_api.media[i].playing
+        if !stale && playing && status == 2 { continue }
+        rt.host.html_api.media[i].waiting = .None
+        let p = rt.rooted(root)
+        rt.unroot(root)
+        if !stale && playing && status == 1 { rt.resolve(p,js.UNDEFINED) }
+        else {
+            let error = html_error(mut rt,if !stale && status == 3 { "NotSupportedError" } else { "AbortError" })
+            rt.reject(p,error.v)
+        }
+    }
+}
+
+priv fn video_frame(mut h: Host, i: u32, index: u64) -> bool {
+    let .Some(img) = move playback.frame(h.html_api.media[i].clip,index) else { return false }
+    h.html_api.media[i].width = img.w
+    h.html_api.media[i].height = img.h
+    h.html_api.media[i].frame = index
+    let map = raster.Bitmap { w: img.w, h: img.h, px: move img.pixels }
+    let ix = h.html_api.media[i].picture
+    if ix < h.pictures.items.len() { h.pictures.items[ix] = .Pixels(move map) }
+    else {
+        h.html_api.media[i].picture = h.pictures.items.len().to_u32()
+        h.pictures.items.push(.Pixels(move map))
+    }
+    true
+}
+
+priv fn install_clip(mut h: Host, i: u32, move data: Vec<u8>) -> bool {
+    let retained = data.len()
+    for m in h.html_api.media {
+        retained += m.clip.bytes.len() + 4*m.width.to_u64()*m.height.to_u64()
+    }
+    let .Some(c) = move playback.parse(data) else { return false }
+    let video = !c.frames.is_empty()
+    if retained > 16777216 || (!video && !h.o.pcm_output) { return false }
+    if video && !h.doc.is_element(h.html_api.media[i].node,base.atom.VIDEO) { return false }
+    c.bytes = move data
+    h.html_api.media[i].clip = move c
+    if video && !video_frame(mut h,i,0) { clear_media(mut h,i); return false }
+    true
+}
+
+/// Advance against monotonic time. Slow displays skip late frames instead
+/// of queueing decoded pictures or slowing the audio clock.
+pub fn Host.advance_media(mut h: Host, clock: u64, paint_now: bool, mut samples: [i32]) -> (bool,bool) {
+    let changed = false
+    let sound = false
+    for i in 0u32..h.html_api.media.len().to_u32() {
+        if h.html_api.media[i].document != h.at || h.html_api.media[i].network != 1 { continue }
+        let node = h.html_api.media[i].node
+        let stamp = h.html_api.media[i].stamp
+        let time = h.html_api.media[i].time
+        let rate = std.f64.clamp(h.html_api.media[i].rate,0.0,16.0)
+        let duration = h.html_api.media[i].duration
+        if h.html_api.media[i].playing {
+            if stamp != 0 { time += clock.saturating_sub(stamp).to_f64()*rate/1000000000.0 }
+            if time >= duration {
+                if has_html(h.doc,node,"loop") { time = 0.0 }
+                else {
+                    time = duration
+                    h.html_api.media[i].playing = false
+                    h.html_api.media[i].ended = true
+                    media_notify(mut h,i,"pause")
+                    media_notify(mut h,i,"ended")
+                }
+            }
+            if (time*4.0).floor() != (h.html_api.media[i].time*4.0).floor() { media_notify(mut h,i,"timeupdate") }
+            h.html_api.media[i].stamp = clock
+            h.html_api.media[i].time = time
+        }
+        if h.html_api.media[i].clip.rate != 0 {
+            if h.o.pcm_output && h.html_api.media[i].playing && !h.html_api.media[i].muted {
+                playback.mix(h.html_api.media[i].clip,time,rate,h.html_api.media[i].volume,mut samples)
+                sound = true
+            }
+        }
+        if paint_now && !h.html_api.media[i].clip.frames.is_empty() {
+            let count = h.html_api.media[i].clip.frames.len()
+            let index = if time >= duration { count-1 } else { (time/h.html_api.media[i].clip.period).to_u64() }
+            if index != h.html_api.media[i].frame {
+                if !video_frame(mut h,i,index) {
+                    clear_media(mut h,i)
+                    h.html_api.media[i].network = 3
+                    h.html_api.media[i].playing = false
+                    media_notify(mut h,i,"error")
+                }
+                changed = true
+            }
+        }
+    }
+    (changed,sound)
+}

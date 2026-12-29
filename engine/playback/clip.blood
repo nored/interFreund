@@ -1,0 +1,164 @@
+namespace playback
+
+/// One bounded RIFF resource. Frame offsets refer to the original bytes.
+pub struct Clip {
+    pub bytes: Vec<u8> = []
+    pub duration: f64 = 0.0
+    pub rate: u32 = 0
+    pub channels: u16 = 0
+    // Cumulative sample count and byte offset for each PCM chunk.
+    pub audio: Vec<(u64,u64)> = []
+    pub samples: u64 = 0
+    pub period: f64 = 0.0
+    pub frames: Vec<(u64,u64)> = []
+}
+
+@derive(Copy)
+priv struct Chunk { at: u64, end: u64 }
+
+priv fn chunk(b: [u8], mut at: u64, end: u64) -> Option<Chunk> {
+    if at > end || end - at < 8 { return .None }
+    let size = std.bytes.load_u32_le(b,at+4).to_u64()
+    let c = Chunk { at: at+8, end: at+8+size }
+    at = c.end + (size & 1)
+    if at > end { .None } else { .Some(c) }
+}
+
+priv fn pcm(b: [u8], mut c: Clip, s: Chunk) -> bool {
+    let f = s.at
+    if c.rate != 0 || s.end-f < 16 || std.bytes.load_u16_le(b,f) != 1 || std.bytes.load_u16_le(b,f+14) != 16 { return false }
+    c.channels = std.bytes.load_u16_le(b,f+2)
+    c.rate = std.bytes.load_u32_le(b,f+4)
+    if c.channels < 1 || c.channels > 2 || c.rate < 8000 || c.rate > 96000 { return false }
+    let align = 2*c.channels
+    std.bytes.load_u16_le(b,f+12) == align && std.bytes.load_u32_le(b,f+8) == c.rate*align.to_u32()
+}
+
+priv fn audio_chunk(mut c: Clip, s: Chunk) -> bool {
+    let align = 2*c.channels.to_u64()
+    if align == 0 || (s.end-s.at)%align != 0 || c.audio.len() >= 8192 { return false }
+    if s.end > s.at {
+        c.samples += (s.end-s.at)/align
+        c.audio.push((c.samples,s.at))
+    }
+    true
+}
+
+priv fn wave(b: [u8], end: u64) -> Option<Clip> {
+    let c = Clip {}
+    let data = Chunk { at: 0, end: 0 }
+    let at = 12u64
+    while at < end {
+        let tag = at
+        let .Some(s) = chunk(b,mut at,end) else { return .None }
+        if b[tag..tag+4] == b"fmt " {
+            if !pcm(b,mut c,s) { return .None }
+        } else if b[tag..tag+4] == b"data" {
+            if data.at != 0 { return .None }
+            data = s
+        }
+    }
+    if !audio_chunk(mut c,data) || c.samples == 0 { return .None }
+    c.duration = c.samples.to_f64()/c.rate.to_f64()
+    .Some(move c)
+}
+
+priv struct Streams { video: u8 = 0, audio: u8 = 0 }
+
+/// One Motion JPEG stream and optional PCM, in either stream order.
+priv fn movie(b: [u8], mut c: Clip, mut tracks: Streams, start: u64, end: u64, level: u32) -> bool {
+    if level > 4 { return false }
+    let at = start
+    let need_pcm = false
+    while at < end {
+        let pos = at
+        let .Some(s) = chunk(b,mut at,end) else { return false }
+        let f = s.at
+        let tag = b[pos..pos+4]
+        if tag == b"LIST" {
+            if s.end-f < 4 { return false }
+            let list = b[f..f+4]
+            if list == b"hdrl" || list == b"strl" || list == b"movi" || list == b"rec " {
+                if !movie(b,mut c,mut tracks,f+4,s.end,level+1) { return false }
+            }
+        } else if tag == b"strh" {
+            if s.end-f < 32 || need_pcm || std.bytes.load_u32_le(b,f+28) != 0 { return false }
+            if b[f..f+4] == b"auds" {
+                if tracks.audio != 0 { return false }
+                tracks.audio = if tracks.video == 0 { '0' } else { '1' }
+                need_pcm = true
+                continue
+            }
+            if tracks.video != 0 || b[f..f+4] != b"vids" || b[f+4..f+8] != b"MJPG" { return false }
+            tracks.video = if tracks.audio == 0 { '0' } else { '1' }
+            let scale = std.bytes.load_u32_le(b,f+20)
+            let rate = std.bytes.load_u32_le(b,f+24)
+            if scale == 0 || rate == 0 { return false }
+            c.period = scale.to_f64()/rate.to_f64()
+        } else if tag == b"strf" && need_pcm {
+            if !pcm(b,mut c,s) { return false }
+            need_pcm = false
+        } else if tag[2..] == b"wb" {
+            if tag[0] != '0' || tag[1] != tracks.audio || !audio_chunk(mut c,s) { return false }
+        } else if tag[2..] == b"dc" || tag[2..] == b"db" {
+            if tag[0] != '0' || tag[1] != tracks.video { return false }
+            if c.frames.len() >= 8192 || s.end-f < 4 || b[f] != 255 || b[f+1] != 216 { return false }
+            c.frames.push((f,s.end))
+        }
+    }
+    !need_pcm
+}
+
+pub fn parse(b: [u8]) -> Option<Clip> {
+    if b.len() < 12 || b.len() > 16777216 || b[..4] != b"RIFF" { return .None }
+    let end = std.bytes.load_u32_le(b,4).to_u64()+8
+    if end > b.len() || end < 12 { return .None }
+    if b[8..12] == b"WAVE" { return wave(b,end) }
+    let c = Clip {}
+    let tracks = Streams {}
+    if b[8..12] != b"AVI " || !movie(b,mut c,mut tracks,12,end,0) || c.frames.is_empty() || c.period == 0.0 { return .None }
+    if tracks.audio != 0 && c.samples == 0 { return .None }
+    c.duration = c.period*c.frames.len().to_f64()
+    .Some(move c)
+}
+
+pub fn frame(c: Clip, index: u64) -> Option<image.Image> {
+    if index >= c.frames.len() { return .None }
+    let range = c.frames[index]
+    if range.1 > c.bytes.len() { return .None }
+    let img = image.decode(c.bytes[range.0..range.1],image.Caps { max_pixels: 1920*1080 }) ?? return .None
+    .Some(move img)
+}
+
+/// Mix one interval into a stereo 48 kHz output buffer. The source can
+/// be mono or stereo little-endian PCM. Saturate after mixing all tracks.
+pub fn mix(c: Clip, start: f64, speed: f64, gain: f64, mut out: [i32]) {
+    if c.audio.is_empty() || c.rate == 0 || gain <= 0.0 || speed <= 0.0 || start < 0.0 { return }
+    let index = 0u64
+    let first = 0u64
+    // Work in source frames. Converting every sample through seconds
+    // can round an exact sample boundary down to the previous frame.
+    let origin = start*c.rate.to_f64()
+    let step = speed*c.rate.to_f64()/48000.0
+    let limit = std.f64.min(c.samples.to_f64(),c.duration*c.rate.to_f64())
+    for i in 0..(out.len()/2) {
+        let pos = origin + i.to_f64()*step + 0.00000001
+        if !pos.is_finite() || pos >= limit { break }
+        let n = pos.to_u64()
+        if n >= c.audio[index].0 {
+            let end = c.audio.len()
+            while index < end {
+                let mid = (index+end)/2
+                if c.audio[mid].0 <= n { index = mid+1 } else { end = mid }
+            }
+            first = c.audio[index-1].0
+        }
+        for ch in 0u64..2 {
+            let off = c.audio[index].1+2*((n-first)*c.channels.to_u64()+ch%c.channels.to_u64())
+            if off+2 > c.bytes.len() { return }
+            let raw = std.bytes.load_u16_le(c.bytes,off).to_i32()
+            let v = if raw >= 32768 { raw-65536 } else { raw }
+            out[2*i+ch] += (v.to_f64()*gain).to_i32()
+        }
+    }
+}

@@ -1,0 +1,91 @@
+namespace renderer
+
+/// Linux arm64 snd_pcm_hw_params, 608 bytes, from sound/asound.h.
+@repr(C)
+priv struct Parameters { words: [u32;152] = [0;152] }
+
+priv shareable extern service Sound {
+    fn open(path: std.ffi.CStr, flags: i32) -> i32 = "open";
+    fn control(fd: i32, op: u64, mut p: Parameters) -> i32 = "ioctl";
+    fn write(fd: i32, bytes: [u8]) -> i64 fails { std.os.Errno } = "write";
+    fn close(fd: i32) -> i32 = "close";
+}
+
+priv fn parameters(iec: bool) -> Parameters {
+    let p = Parameters {}
+    p.words[1] = 8 // interleaved writes
+    p.words[9] = if iec { 1 << 18 } else { 4 } // IEC958_SUBFRAME_LE or S16_LE
+    p.words[17] = 1
+    // Intervals start after eight masks of eight words each.
+    for i in 0..12 { p.words[66+i*3] = std.u32.MAX }
+    for (i,v) in [(2u64,2u32),(3,48000),(5,960),(7,4)] {
+        p.words[65+i*3] = v
+        p.words[66+i*3] = v
+        p.words[67+i*3] = 4
+    }
+    p.words[128] = std.u32.MAX
+    p
+}
+
+@derive(Copy)
+priv struct Speaker { fd: i32 = -1, iec: bool = false }
+
+priv fn speaker() -> Speaker needs { Sound } {
+    for iec in [true,false] {
+        for path in [c"/dev/snd/pcmC0D0p",c"/dev/snd/pcmC1D0p",c"/dev/snd/pcmC2D0p"] {
+            let fd = Sound.open(path,0x80801)
+            if fd < 0 { continue }
+            let p = parameters(iec)
+            if Sound.control(fd,0xc2604111,mut p) == 0 && Sound.control(fd,0x4140,mut p) == 0 {
+                return Speaker { fd, iec }
+            }
+            let _ = Sound.close(fd)
+        }
+    }
+    Speaker {}
+}
+
+/// Stereo consumer PCM at 48 kHz. Each channel repeats its status over
+/// 192 frames. The preamble is excluded from the even parity check.
+priv fn subframe(sample: u16, frame: u64, right: bool) -> u32 {
+    let preamble: u32 = if right { 4 } else if frame == 0 { 8 } else { 2 }
+    let word = sample.to_u32() << 12
+    // Channel status bytes 04 82 00 02 02 (16-bit PCM).
+    if frame == 2 || frame == 9 || frame == 15 || frame == 25 || frame == 33 { word |= 1 << 30 }
+    if word.popcount() & 1 != 0 { word |= 1 << 31 }
+    word | preamble
+}
+
+priv fn encode(mut bytes: std.bytes.Bytes, iec: bool, phase: u64, samples: [i32]) {
+    bytes.clear()
+    for i in 0..samples.len() {
+        let v = (std.num.clamp(samples[i],-32768,32767) & 65535).to_u16()
+        if iec { bytes.push_u32_le(subframe(v,(phase+i/2)%192,i%2 == 1)) }
+        else { bytes.push_u16_le(v) }
+    }
+}
+
+priv fn output(device: Speaker, samples: [i32], mut bytes: std.bytes.Bytes, mut phase: u64) needs { Sound } {
+    encode(mut bytes,device.iec,phase,samples)
+    let at = 0u64
+    let recovered = false
+    while at < bytes.len() {
+        let n = Sound.write(device.fd,bytes.view_range(at,bytes.len())) catch {
+            std.os.Errno { code } => if code == 32 { -1 } else { 0 }
+        }
+        // Never block the page. A short write advances the IEC958 phase
+        // only by accepted stereo frames. Restart at Z after an underrun.
+        if n == 0 { return }
+        if n < 0 {
+            let p = Parameters {}
+            if recovered || Sound.control(device.fd,0x4140,mut p) != 0 { return }
+            recovered = true
+            phase = 0
+            at = 0
+            encode(mut bytes,device.iec,phase,samples)
+            continue
+        }
+        at += n.to_u64()
+        if device.iec { phase = (phase+n.to_u64()/8)%192 }
+    }
+}

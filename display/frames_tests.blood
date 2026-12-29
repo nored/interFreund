@@ -1,0 +1,62 @@
+namespace display
+
+test "a split frame cannot overwrite the buffer Weston still holds" {
+    provide { Linux } {
+        let pool = Linux.buffer(c"test", 1)
+        assert pool >= 0
+        defer { let _ = Linux.close(pool) }
+        let s = Screen { fd: -1, pool, w: 2, h: 1 }
+        s.busy[0] = true
+        let t = Transfer { last: 1 }
+        t.input.push_str("LHF")
+        t.input.push_bytes([10,20,30,255,1])
+        assert consume(mut s, mut t, 3)
+        assert t.remaining == 8 && t.input.len() == 5 && !t.live
+        s.busy[0] = false
+        assert consume(mut s, mut t, 4)
+        assert t.remaining == 4 && t.input.len() == 1 && !t.live
+        let pixel: [u8; 4] = [0; 4]
+        assert Linux.read_at(pool, mut pixel, 0) == 4
+        assert pixel[0] == 30 && pixel[1] == 20 && pixel[2] == 10 && pixel[3] == 255
+        assert t.last == 3 && !s.painted
+    }
+}
+
+test "an initially empty document has time to populate but cannot wait forever" {
+    provide { Linux } {
+        let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
+        let t = Transfer { last: 1 }
+        t.input.push_str("LE")
+        assert consume(mut s, mut t, 1)
+        for now in [21u64,61,90,91] {
+            t.input.push_str("HE")
+            assert consume(mut s, mut t, now) && t.last == now
+            assert blank_expired(t, now) == (now == 91)
+        }
+    }
+}
+
+test "an emptied live document expires despite heartbeats and a partial frame" {
+    provide { Linux } {
+        let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
+        let t = Transfer { last: 1, live: true, loading: false }
+        t.input.push_str("E")
+        assert consume(mut s, mut t, 12) && t.blank_deadline == 27
+        t.input.push_str("HEF")
+        assert consume(mut s, mut t, 22) && !blank_expired(t, 26)
+        assert blank_expired(t, 27) && !s.painted && s.current == 1
+    }
+}
+
+test "a navigation gives a new document its own startup interval" {
+    provide { Linux } {
+        let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
+        let t = Transfer { last: 1, live: true, loading: false }
+        t.input.push_str("E")
+        assert consume(mut s, mut t, 12)
+        t.input.push_str("LE")
+        assert consume(mut s, mut t, 16) && !blank_expired(t, 36)
+        t.input.push_str("LE")
+        assert consume(mut s, mut t, 50) && blank_expired(t, 106)
+    }
+}

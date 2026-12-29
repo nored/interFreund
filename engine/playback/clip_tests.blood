@@ -1,0 +1,127 @@
+namespace playback
+
+test "PCM mono becomes stereo and a truncated resource is rejected" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(40)
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(1)
+    b.push_u32_le(24000)
+    b.push_u32_le(48000)
+    b.push_u16_le(2)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(4)
+    b.push_u16_le(32768)
+    b.push_u16_le(16384)
+    for i in 0..b.len() { assert parse(b.view_range(0,i)).is_none() }
+    let c = parse(b) ?? Clip {}
+    assert c.samples == 2 && c.rate == 24000
+    c.bytes = std.bytes.Bytes.into_vec(move b)
+    let out: [i32;10] = [0;10]
+    mix(c,0.0,1.0,0.5,mut out)
+    assert out[0] == -16384 && out[3] == -16384 && out[4] == 8192 && out[7] == 8192 && out[8] == 0
+}
+
+test "Motion JPEG displays two different pictures without decoding beyond the index" {
+    let data = std.bytes.Bytes.new()
+    data.push_str("AVI strh")
+    data.push_u32_le(56)
+    data.push_str("vidsMJPG")
+    for _i in 0..3 { data.push_u32_le(0) }
+    data.push_u32_le(1)
+    data.push_u32_le(5)
+    for _i in 0..7 { data.push_u32_le(0) }
+    let pictures = std.bytes.Bytes.new()
+    pictures.push_str("movi")
+    for v in [0u8,255u8] {
+        let jpeg = image.jpeg_encode(image.Image { w: 1, h: 1, pixels: [v,v,v,255] },95)?
+        pictures.push_str("00dc")
+        pictures.push_u32_le(jpeg.len().to_u32())
+        pictures.push_bytes(jpeg)
+        if jpeg.len()%2 == 1 { pictures.push_byte(0) }
+    }
+    data.push_str("LIST")
+    data.push_u32_le(pictures.len().to_u32())
+    data.push_bytes(pictures)
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(data.len().to_u32())
+    b.push_bytes(data)
+    let c = parse(b) ?? Clip {}
+    c.bytes = std.bytes.Bytes.into_vec(move b)
+    assert c.duration == 0.4 && c.frames.len() == 2
+    assert frame(c,0) is .Some(a) && a.pixels[0] < 8
+    assert frame(c,1) is .Some(d) && d.pixels[0] > 247
+    assert frame(c,2).is_none()
+}
+
+priv fn paired_clip(audio_first: bool, format: u16) -> std.bytes.Bytes {
+    let data = std.bytes.Bytes.new()
+    data.push_str("AVI ")
+    for sound in [audio_first,!audio_first] {
+        data.push_str("LIST")
+        data.push_u32_le(if sound { 68 } else { 44 })
+        data.push_str("strlstrh")
+        data.push_u32_le(32)
+        data.push_str(if sound { "auds" } else { "vids" })
+        data.push_str(if sound { "    " } else { "MJPG" })
+        for _i in 0..3 { data.push_u32_le(0) }
+        data.push_u32_le(1)
+        data.push_u32_le(if sound { 48000 } else { 10 })
+        data.push_u32_le(0)
+        if sound {
+            data.push_str("strf")
+            data.push_u32_le(16)
+            data.push_u16_le(format)
+            data.push_u16_le(2)
+            data.push_u32_le(48000)
+            data.push_u32_le(192000)
+            data.push_u16_le(4)
+            data.push_u16_le(16)
+        }
+    }
+    for value in [7u16,11u16] {
+        data.push_str(if audio_first { "00wb" } else { "01wb" })
+        data.push_u32_le(4)
+        data.push_u16_le(value)
+        data.push_u16_le(65535)
+        data.push_str(if audio_first { "01dc" } else { "00dc" })
+        data.push_u32_le(4)
+        data.push_bytes([255,216,255,217])
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(data.len().to_u32())
+    b.push_bytes(data)
+    move b
+}
+
+test "AVI seeks across interleaved stereo PCM in either stream order" {
+    for first in [true,false] {
+        assert parse(paired_clip(first,3)).is_none()
+        let b = paired_clip(first,1)
+        let c = parse(b) ?? Clip {}
+        assert c.samples == 2 && c.frames.len() == 2 && c.duration == 0.2
+        c.bytes = std.bytes.Bytes.into_vec(move b)
+        let out: [i32;6] = [0;6]
+        mix(c,0.0,1.0,1.0,mut out)
+        assert out[0] == 7 && out[1] == -1 && out[2] == 11 && out[3] == -1 && out[4] == 0
+        mix(c,1.0/48000.0,1.0,1.0,mut out)
+        assert out[0] == 18 && out[1] == -2 && out[2] == 11
+    }
+}
+
+test "a 48 kHz period reads every source frame exactly once" {
+    let c = Clip { samples: 1920, channels: 1, duration: 0.04, rate: 48000, audio: [(1920,0)] }
+    let b = std.bytes.Bytes.new()
+    for i in 0..1920 { b.push_u16_le(i.to_u16()) }
+    c.bytes = std.bytes.Bytes.into_vec(move b)
+    for start in [0u64,960u64] {
+        let out: [i32;1920] = [0;1920]
+        mix(c,start.to_f64()/48000.0,1.0,1.0,mut out)
+        for i in 0..960 { assert out[2*i] == (start+i).to_i32() && out[2*i+1] == out[2*i] }
+    }
+}

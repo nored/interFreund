@@ -1,0 +1,42 @@
+namespace web
+
+test "a second broken connection preserves the committed event id" {
+    let p = Page.open(net.Handle.offline()?,PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>events","https://example.test/")
+    let .Some(heap) = p.open_heap(0) else { assert false; return }
+    defer p.close_heap(heap)
+    exercise_stream(mut p.runtimes[heap.ix])
+}
+
+priv fn exercise_stream(mut rt: js.Runtime) {
+    let h = add_event_source(mut rt,EventSource { id: 1, state: 1, url: "https://example.test/events" })
+    let obj = wrap_event_source(mut rt,h)
+    let root = rt.root(obj)
+    defer rt.unroot(root)
+    source_bytes_in(mut rt,h,b"id: 7\nretry: 1500\n\nid: 9\ndata: unfinished")
+    assert rt.host.slots.event_source.at[h.ix].last == "7"
+    source_event(mut rt,h,.Failed { id: net.ReqId { raw: 1 },kind:.Connect,message:"lost" })
+    assert EventSource_ready_state(rt,h) == 0
+    rt.host.slots.event_source.at[h.ix].id = 2
+    source_event(mut rt,h,.Failed { id: net.ReqId { raw: 2 },kind:.Protocol,message:"EOF before headers" })
+    assert EventSource_ready_state(rt,h) == 0
+    assert rt.host.slots.event_source.at[h.ix].retry == 1500
+    rt.host.slots.event_source.at[h.ix].id = 3
+    let head = net.Head { status:200,status_text:"OK",url:"https://example.test/events",redirected:false,
+        headers:[net.Header { name:"content-type",value:"text/event-stream" }],protocol:"http/1.1" }
+    source_event(mut rt,h,.Head { id: net.ReqId { raw: 3 },head:move head })
+    assert EventSource_ready_state(rt,h) == 1
+    assert rt.host.slots.event_source.at[h.ix].pending_id == "7"
+    assert rt.host.slots.event_source.at[h.ix].line.is_empty()
+    source_bytes_in(mut rt,h,b"id: 10\ndata: fresh\n\n")
+    assert rt.host.slots.event_source.at[h.ix].last == "10"
+    EventSource_close(mut rt,h)
+    source_connect(mut rt,h)
+    assert EventSource_ready_state(rt,h) == 2
+}
+
+test "event streams do not retry an abort or a policy failure" {
+    assert !retry_stream(.Aborted) && !retry_stream(.Certificate) && !retry_stream(.Cors)
+    assert !retry_stream(.Blocked) && !retry_stream(.BadUrl) && !retry_stream(.TooLarge)
+}

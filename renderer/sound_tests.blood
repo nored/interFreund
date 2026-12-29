@@ -1,0 +1,14 @@
+namespace renderer
+
+test "IEC958 preserves signed samples, block phase, status and even parity" {
+    assert parameters(true).words[9] == 262144 && parameters(false).words[9] == 4
+    let b = std.bytes.Bytes.new()
+    encode(mut b,true,191,[-40000,40000,0,0,1,-1,0,0])
+    assert std.bytes.load_u32_le(b,0) == 0x88000002
+    assert std.bytes.load_u32_le(b,4) == 0x87fff004
+    assert std.bytes.load_u32_le(b,8) == 8 && std.bytes.load_u32_le(b,12) == 4
+    assert std.bytes.load_u32_le(b,16) == 0x80001002 && std.bytes.load_u32_le(b,20) == 0x0ffff004
+    assert std.bytes.load_u32_le(b,24) == 0xc0000002 && std.bytes.load_u32_le(b,28) == 0xc0000004
+    encode(mut b,false,0,[-40000,40000])
+    assert b.len() == 4 && std.bytes.load_u32_le(b,0) == 0x7fff8000
+}

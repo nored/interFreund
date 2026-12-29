@@ -1,0 +1,31 @@
+namespace web
+
+priv fn avi_codecs(v: str, pcm: bool) -> bool {
+    let parts = v.split(",")
+    if parts.is_empty() || parts.len() > 2 || !(parts[0].trim() is "mjpg" | "mjpeg") { return false }
+    parts.len() == 1 || (pcm && parts[1].trim() == "1")
+}
+
+/// Only claim the RIFF subtypes with a working output path. A bare
+/// container name cannot establish that its tracks are supported.
+pub fn HTMLMediaElement_can_play_type(t: str, pcm: bool = false) -> str {
+    let fields = t.lower().split(";")
+    let kind = fields[0].trim()
+    let wav = kind is "audio/wav" | "audio/x-wav" | "audio/wave"
+    if wav && !pcm { return "" }
+    if !wav && !(kind is "video/avi" | "video/x-msvideo" | "video/msvideo") { return "" }
+    for i in 1..fields.len() {
+        let param = fields[i].trim()
+        if param.is_empty() { continue }
+        let eq = param.find("=") ?? return ""
+        if param[..eq].trim() != "codecs" { return "" }
+        let v = param[eq+1..].trim()
+        if wav && !(v is "1" | "\"1\"") { return "" }
+        if !wav {
+            if v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"") {
+                if !avi_codecs(v[1..v.len()-1],pcm) { return "" }
+            } else if !avi_codecs(v,pcm) { return "" }
+        }
+    }
+    "maybe"
+}

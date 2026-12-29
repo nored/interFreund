@@ -1,0 +1,22 @@
+namespace display
+
+test "session file preserves query parameters and applies DPI bounds" {
+    let c = parse("url=  example.test/?x=1&z=a=b \r\ndpi=120\r\n")
+    assert c.url == "https://example.test/?x=1&z=a=b" && c.dpi == 120
+    assert parse("dpi=481").dpi == 0
+    assert parse("url=http://localhost:8080/setup.html").url == "http://localhost:8080/setup.html"
+    assert retry_delay(1) == 5 && retry_delay(10) == 30
+}
+
+test "pressure readings use KiB and tolerate unavailable proc files" {
+    assert field_value("MemTotal: 458752 kB\nMemAvailable:     30000 kB\n", "MemAvailable:") == 30000
+    assert field_value("VmRSS:\t123456 kB\n", "VmRSS:") == 123456
+    assert field_value("", "MemAvailable:") == std.u64.MAX
+}
+
+test "opaque pixel conversion and blank snapshot rejection" {
+    let pixels: [u8; 8] = [1,2,3,255,1,2,3,255]
+    assert !meaningful(pixels)
+    swap_channels(mut pixels)
+    assert pixels[0] == 3 && pixels[2] == 1 && pixels[7] == 255
+}

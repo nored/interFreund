@@ -1,0 +1,114 @@
+namespace display
+
+/// Wayland XRGB8888 on a little endian board stores blue first.
+/// The page paints an opaque white background behind the document.
+priv fn swap_channels(mut data: [u8]) {
+    let i = 0u64
+    while i + 4 <= data.len() {
+        let red = data[i]
+        data[i] = data[i + 2]
+        data[i + 2] = red
+        i += 4
+    }
+}
+
+priv fn restore(mut s: Screen, path: str) needs { std.sys.Fs, Linux } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 10_000_000) ?? return
+    let img = image.decode(data, image.Caps { max_pixels: 1920 * 1080 }) ?? return
+    if img.w != s.w || img.h != s.h { return }
+    let size = frame_size(s)
+    swap_channels(mut img.pixels.items.slice_mut(0, size))
+    if Linux.write_at(s.pool, img.pixels, 0) == size.to_i64() {
+        let _ = show(mut s, false)
+    }
+}
+
+priv fn meaningful(data: [u8]) -> bool {
+    if data.len() < 4 { return false }
+    let background = std.bytes.load_u32_le(data, 0)
+    let changed = 0u64
+    let at = 0u64
+    while at + 4 <= data.len() {
+        if std.bytes.load_u32_le(data, at) != background {
+            changed += 1
+            if changed > data.len() / 28000 { return true }
+        }
+        at += 28
+    }
+    false
+}
+
+priv fn snapshot(s: Screen, path: str) -> bool needs { std.sys.Fs, Linux } {
+    let size = frame_size(s)
+    let data = std.bytes.Bytes.zeroed(size)
+    if Linux.read_at(s.pool, mut data.slice_mut(0, size), size * s.current.to_u64()) != size.to_i64() { return false }
+    if !meaningful(data) { return false }
+    swap_channels(mut data.slice_mut(0, size))
+    let png = image.png_encode(image.Image { w: s.w, h: s.h, pixels: std.bytes.Bytes.into_vec(move data) }) ?? return false
+    (try std.sys.Fs.write_atomic(path, png)).is_ok()
+}
+
+priv struct Transfer {
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    remaining: u64 = 0
+    last: u64
+    loading: bool = true
+    blank_deadline: u64 = 0
+    live: bool = false
+    save: u64 = 0
+}
+
+/// An empty document can still answer the watchdog. A new navigation
+/// gets longer to populate its body than a previously populated document.
+priv const FIRST_CONTENT: u64 = 90
+priv const LOST_CONTENT: u64 = 15
+
+priv fn blank_expired(t: Transfer, now: u64) -> bool {
+    t.blank_deadline != 0 && now >= t.blank_deadline
+}
+
+/// Copy pipe fragments straight to a free shared buffer. Never queue another
+/// full image in the display process or overwrite a buffer held by Weston.
+priv fn consume(mut s: Screen, mut t: Transfer, now: u64) -> bool needs { Linux } {
+    let size = frame_size(s)
+    while !t.input.is_empty() {
+        if t.remaining == 0 {
+            let tag = t.input.view_of()[0]
+            t.input.consume(1)
+            match tag {
+                'L' => {
+                    if !t.loading { t.blank_deadline = 0 }
+                    t.loading = true
+                    t.last = now
+                }
+                'H' => { t.last = now }
+                'E' => {
+                    t.last = now
+                    if t.blank_deadline == 0 {
+                        t.blank_deadline = now + if t.loading { FIRST_CONTENT } else { LOST_CONTENT }
+                    }
+                }
+                'F' => { t.remaining = size }
+                _ => return false
+            }
+            continue
+        }
+        if s.busy[1 - s.current] { break }
+        let count = std.num.min(t.remaining, t.input.len() / 4 * 4)
+        if count == 0 { break }
+        let offset = (1 - s.current.to_u64()) * size + size - t.remaining
+        swap_channels(mut t.input.slice_mut(0, count))
+        if Linux.write_at(s.pool, t.input.view_range(0, count), offset) != count.to_i64() { return false }
+        t.input.consume(count)
+        t.remaining -= count
+        if t.remaining == 0 {
+            if !show(mut s, true) { return false }
+            t.blank_deadline = 0
+            if t.loading { t.save = now + 5 }
+            t.live = true
+            t.loading = false
+            t.last = now
+        }
+    }
+    true
+}

@@ -1,0 +1,141 @@
+namespace display
+
+/// Object numbers are private to this single Wayland connection.
+/// 1 display, 2 registry, 3 sync, 4 compositor, 5 shm, 6 xdg_wm_base,
+/// 7 surface, 8 xdg_surface, 9 toplevel, 10 pool, 11 and 12 buffers, 13 first frame.
+priv struct Screen {
+    fd: i32, pool: i32
+    compositor: u32 = 0, shm: u32 = 0, shell: u32 = 0
+    synced: bool = false, configured: bool = false
+    w: u32 = 0, h: u32 = 0
+    busy: [bool; 2] = [false; 2]
+    current: u32 = 1
+    requested: bool = false, painted: bool = false
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn request(fd: i32, object: u32, op: u32, args: [u32]) -> bool needs { Linux } {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(object)
+    b.push_u32_le(((8 + args.len().to_u32() * 4) << 16) | op)
+    for word in args { b.push_u32_le(word) }
+    Linux.send(fd, b, 0x4000) == b.len().to_i64()
+}
+
+priv fn bind_global(fd: i32, name: u32, interface: str, id: u32) -> bool needs { Linux } {
+    if name == 0 { return false }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(2)
+    b.push_u32_le(0)
+    b.push_u32_le(name)
+    b.push_u32_le(interface.len().to_u32() + 1)
+    b.push_str(interface)
+    b.push_byte(0)
+    while b.len() % 4 != 0 { b.push_byte(0) }
+    b.push_u32_le(1)
+    b.push_u32_le(id)
+    let size = b.len().to_u32()
+    b.put_u32_le(4, size << 16)
+    Linux.send(fd, b, 0x4000) == size.to_i64()
+}
+
+priv fn event(mut s: Screen, object: u32, op: u32, data: [u8]) -> bool needs { Linux } {
+    if object == 1 && op == 0 { return false }
+    if object == 2 && op == 0 && data.len() >= 12 {
+        let n = std.bytes.load_u32_le(data, 4).to_u64()
+        if n == 0 || n + 8 > data.len() { return false }
+        let name = std.bytes.load_u32_le(data, 0)
+        let interface = std.text.from_utf8_slice(data[8..7+n]) ?? return false
+        match interface {
+            "wl_compositor" => s.compositor = name
+            "wl_shm" => s.shm = name
+            "xdg_wm_base" => s.shell = name
+            _ => {}
+        }
+    }
+    if object == 3 { s.synced = true }
+    if object == 6 && op == 0 && data.len() == 4 {
+        return request(s.fd, 6, 3, [std.bytes.load_u32_le(data, 0)])
+    }
+    if object == 9 && op == 1 { return false }
+    if object == 9 && op == 0 && data.len() >= 8 {
+        let w = std.bytes.load_u32_le(data, 0)
+        let h = std.bytes.load_u32_le(data, 4)
+        if w > 0 && h > 0 {
+            if s.configured && (w != s.w || h != s.h) { return false }
+            s.w = w
+            s.h = h
+        }
+    }
+    if object == 8 && op == 0 && data.len() == 4 {
+        s.configured = true
+        return request(s.fd, 8, 4, [std.bytes.load_u32_le(data, 0)])
+    }
+    if (object == 11 || object == 12) && op == 0 { s.busy[object - 11] = false }
+    if object == 13 && op == 0 && s.requested { s.painted = true }
+    true
+}
+
+priv fn drain(mut s: Screen) -> bool needs { Linux } {
+    let input: [u8; 4096] = [0; 4096]
+    loop {
+        let n = Linux.recv(s.fd, mut input, 0x40) catch {
+            std.os.Errno { code } => if code == std.os.EAGAIN || code == std.os.EINTR { -1 } else { 0 }
+        }
+        if n < 0 { return true }
+        if n == 0 { return false }
+        s.rx.push_bytes(input[0..n.to_u64()])
+        while s.rx.len() >= 8 {
+            let from = std.bytes.load_u32_le(s.rx, 0)
+            let word = std.bytes.load_u32_le(s.rx, 4)
+            let size = (word >> 16).to_u64()
+            if size < 8 || size % 4 != 0 { return false }
+            if s.rx.len() < size { break }
+            let payload = std.slice.to_vec(s.rx.view_range(8, size))
+            if !event(mut s, from, word & 65535, payload) { return false }
+            s.rx.consume(size)
+        }
+    }
+}
+
+priv fn frame_size(s: Screen) -> u64 { s.w.to_u64() * s.h.to_u64() * 4 }
+
+priv fn setup(mut s: Screen) -> bool needs { Linux } {
+    if !request(s.fd, 1, 1, [2]) || !request(s.fd, 1, 0, [3]) { return false }
+    let until = uptime() + 10
+    while !s.synced {
+        if !drain(mut s) || uptime() >= until { return false }
+        let _ = Linux.pause(2000)
+    }
+    if !bind_global(s.fd, s.compositor, "wl_compositor", 4) ||
+       !bind_global(s.fd, s.shm, "wl_shm", 5) ||
+       !bind_global(s.fd, s.shell, "xdg_wm_base", 6) { return false }
+    if !request(s.fd, 4, 0, [7]) || !request(s.fd, 6, 2, [8,7]) ||
+       !request(s.fd, 8, 1, [9]) || !request(s.fd, 9, 11, [0]) ||
+       !request(s.fd, 7, 6, []) { return false }
+    while !s.configured {
+        if !drain(mut s) || uptime() >= until { return false }
+        let _ = Linux.pause(2000)
+    }
+    if s.w == 0 || s.h == 0 || s.w > 1920 || s.h > 1080 { return false }
+    let size = frame_size(s).to_u32()
+    if Linux.resize(s.pool, size.to_u64() * 2) != 0 || !share_pool(s.fd, s.pool, size * 2) { return false }
+    for i in 0u32..2 {
+        if !request(s.fd, 10, 0, [11 + i, size * i, s.w, s.h, 4 * s.w, 1]) { return false }
+    }
+    true
+}
+
+priv fn show(mut s: Screen, live: bool) -> bool needs { Linux } {
+    let slot = 1 - s.current
+    if s.busy[slot] { return false }
+    if live && !s.requested {
+        if !request(s.fd, 7, 3, [13]) { return false }
+        s.requested = true
+    }
+    if !request(s.fd, 7, 1, [11 + slot, 0, 0]) || !request(s.fd, 7, 2, [0,0,s.w,s.h]) ||
+       !request(s.fd, 7, 6, []) { return false }
+    s.busy[slot] = true
+    s.current = slot
+    true
+}

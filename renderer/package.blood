@@ -1,0 +1,10 @@
+Package {
+    name: "renderer"
+    entry: "renderer.main"
+    ffi: Ffi { symbols: ["open", "ioctl", "write", "close"] }
+    deps: [
+        Dep { name: "engine" }
+        Dep { name: "net" }
+        Dep { name: "netio", caps: [.Clock, .Fs, .Net, .Process, .Env, .Random, .Scheduler] }
+    ]
+}

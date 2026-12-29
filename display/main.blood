@@ -1,0 +1,195 @@
+namespace display
+
+priv struct Session {
+    run: str, state: str, watchdog: str, renderer: str
+    ping: u64 = 0, marked: bool = false
+    failures: u32 = 0
+    recovering: bool = false
+    crashes: [u64; 6] = [0; 6]
+    sample: u64 = 0, pressure: u64 = 0, cooldown: u64 = 0
+    samples: Samples = Samples {}
+}
+
+priv fn tick(mut s: Screen, mut session: Session, now: u64) -> bool needs { Linux, std.sys.Fs } {
+    if !drain(mut s) { return false }
+    if now >= session.ping {
+        notify(session.watchdog, "WATCHDOG=1")
+        session.ping = now + 5
+    }
+    if s.painted && !session.marked {
+        session.marked = (try std.sys.Fs.write_atomic("${session.run}/page-live", "$now\n")).is_ok()
+    }
+    true
+}
+
+priv fn field_value(text: str, key: str) -> u64 {
+    for line in text.lines() {
+        if line.starts_with(key) {
+            let value = line[key.len()..].trim()
+            let end = 0u64
+            while end < value.len() && value.byte(end) >= '0' && value.byte(end) <= '9' { end += 1 }
+            return std.num.parse_u64(value[0..end]) ?? std.u64.MAX
+        }
+    }
+    std.u64.MAX
+}
+
+priv fn recycle(mut session: Session, pid: u32, now: u64) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if now < session.sample { return false }
+    session.sample = now + 1
+    let status = std.sys.Fs.read_text("/proc/$pid/status") ?? ""
+    let rss = field_value(status, "VmRSS:")
+    let peak = field_value(status, "VmHWM:")
+    let m = memory()
+    if record(mut session.samples, m, if peak == std.u64.MAX { rss } else { peak }, now) {
+        std.sys.Stdio.eprintln("min_available_kib=${report(session.samples.lowest)} min_cma_free_kib=${report(session.samples.cma_lowest)} peak_renderer_kib=${session.samples.rss_highest}")
+    }
+    if rss != std.u64.MAX && rss > rss_limit(m) { return true }
+    if m.available >= LOW_KIB || now < session.cooldown {
+        session.pressure = 0
+        return false
+    }
+    if session.pressure == 0 { session.pressure = now }
+    if now < session.pressure + 20 { return false }
+    session.cooldown = now + 1800
+    true
+}
+
+@derive(Copy)
+priv enum Outcome { Lost, Retry, Timeout, Crash, Pressure, Blank }
+
+priv fn set_priority(pid: u32) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open("/proc/$pid/oom_score_adj", .WriteOnly) ?? return false
+    let wrote = (try std.sys.Fs.write_all(fd, b"900")).is_ok()
+    (try std.sys.Fs.close(move fd)).is_ok() && wrote
+}
+
+priv fn browse(mut s: Screen, mut session: Session, config: Config) -> Outcome needs { std.sys.Host, Linux } {
+    let cmd = std.sys.command(session.renderer)
+    let frame_kib = (frame_size(s) + 1023) / 1024
+    let m = memory()
+    let heap = heap_mib(m, frame_kib)
+    std.sys.Stdio.eprintln("total_kib=${report(m.total)} available_kib=${report(m.available)} cma_kib=${report(m.cma)} cma_free_kib=${report(m.free_cma)} heap_mib=$heap")
+    // Keep supervisor sockets and session variables out of the web process.
+    cmd.env = .Some(["HOME=${session.state}", "BLOOD_THREADS=2", "MALLOC_ARENA_MAX=2", "LANG=C.UTF-8", "YBROWSER_HEAP_MIB=$heap"])
+    std.sys.arg(mut cmd, "${s.w}")
+    std.sys.arg(mut cmd, "${s.h}")
+    std.sys.arg(mut cmd, "${config.dpi}")
+    // A cached document can still be fresh by HTTP rules after it has
+    // emptied itself. Use only a new in-memory cache during recovery.
+    if session.recovering { std.sys.arg(mut cmd, "") }
+    else { std.sys.arg(mut cmd, "${session.state}/cache") }
+    let opts = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts) ?? return .Crash
+    defer child.abort()
+    let pid = child.pid()
+    if !set_priority(pid) {
+        std.sys.Stdio.eprintln("Could not set the renderer OOM priority")
+    }
+    if (try child.write_all(config.url)).is_err() { return .Crash }
+    child.close_stdin()
+    let t = Transfer { last: uptime() }
+    loop {
+        let now = uptime()
+        if !tick(mut s, mut session, now) { return .Lost }
+        if now >= t.last + 60 { return .Timeout }
+        if recycle(mut session, pid, now) { return .Pressure }
+        if !consume(mut s, mut t, now) { return .Crash }
+        if blank_expired(t, now) { return .Blank }
+        if t.live && !t.loading && t.blank_deadline == 0 && s.painted {
+            session.failures = 0
+            session.recovering = false
+            if now >= t.save {
+                if can_capture(memory(), frame_kib) {
+                    let _ = snapshot(s, "${session.state}/last.png")
+                    t.save = now + 900
+                } else { t.save = now + 30 }
+            }
+        }
+        if t.remaining > 0 && s.busy[1 - s.current] {
+            let _ = Linux.pause(2000)
+            continue
+        }
+        let count = child.read_stdout_within(mut t.input, 50_000_000) catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { return .Crash }
+        }
+        if count == 0 {
+            for _i in 0..10 {
+                if (child.try_wait() ?? return .Crash) is .Some(exit) {
+                    if exit is .Code(code) && code == 2 { return .Retry }
+                    return .Crash
+                }
+                let _ = Linux.pause(1000)
+            }
+            return .Crash
+        }
+    }
+}
+
+priv fn supervise(mut s: Screen, mut session: Session, path: str) -> u8 needs { std.sys.Host, Linux } {
+    notify(session.watchdog, "READY=1\nWATCHDOG=1")
+    session.ping = uptime() + 5
+    restore(mut s, "${session.state}/last.png")
+    let deadline = 0u64
+    loop {
+        while uptime() < deadline {
+            if !tick(mut s, mut session, uptime()) { return 1 }
+            let _ = Linux.pause(50000)
+        }
+        let config = parse(std.sys.Fs.read_text(path) ?? "")
+        if config.url.is_empty() { deadline = uptime() + 5; continue }
+        let result = browse(mut s, mut session, config)
+        let now = uptime()
+        match result {
+            .Lost => return 1
+            .Crash => {
+                for i in 0..5 { session.crashes[i] = session.crashes[i+1] }
+                session.crashes[5] = now + 1
+                // Keep the Wayland surface mapped during a crash loop.
+                if session.crashes[0] != 0 && now + 1 - session.crashes[0] < 600 { session.failures = 5 }
+                std.sys.Stdio.eprintln("Renderer exited unexpectedly")
+            }
+            .Timeout => {
+                std.sys.Stdio.eprintln("Page timed out")
+            }
+            .Blank => {
+                session.recovering = true
+                std.sys.Stdio.eprintln("Document stayed empty, reloading without the disk cache")
+            }
+            .Retry => std.sys.Stdio.eprintln("Page load failed")
+            .Pressure => std.sys.Stdio.eprintln("Restarting renderer to free memory")
+        }
+        session.failures = std.num.min(session.failures + 1, 6)
+        deadline = now + retry_delay(session.failures)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Linux } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        if args[0] == "--version" {
+            std.sys.Stdio.write_out(b"interFreund (test build)\n") ?? return 1
+            return 0
+        }
+        let run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/run/ybrowser"
+        let socket = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-1"
+        let session = Session {
+            run, state: std.sys.Env.var("YBROWSER_STATE_DIR") ?? "/var/cache/ybrowser"
+            watchdog: std.sys.Env.var("NOTIFY_SOCKET") ?? ""
+            renderer: std.sys.Env.var("YBROWSER_RENDERER") ?? "/usr/libexec/ybrowser-page"
+        }
+        if (try std.sys.Fs.make_dir_all(session.state)).is_err() {
+            std.sys.Stdio.eprintln("Cannot create the snapshot directory")
+        }
+        let fd = connect_local("${session.run}/$socket", 1)
+        if fd < 0 { return 1 }
+        defer { let _ = Linux.close(fd) }
+        let pool = Linux.buffer(c"pixels", 1)
+        if pool < 0 { return 1 }
+        defer { let _ = Linux.close(pool) }
+        let s = Screen { fd, pool }
+        if !setup(mut s) { std.sys.Stdio.eprintln("Cannot configure the Wayland display"); return 1 }
+        supervise(mut s, mut session, args[0])
+    }
+}

@@ -1,0 +1,5 @@
+/// Use the same generic identity for requests and script APIs.
+namespace net
+
+pub const DEFAULT_PLATFORM: str = if std.os.target() is .MacOs { "MacIntel" } else { "Linux x86_64" }
+pub const DEFAULT_USER_AGENT: str = "Mozilla/5.0 (X11; Linux)"

@@ -1,0 +1,23 @@
+namespace display
+
+priv struct Config { url: str = "", dpi: u32 = 0 }
+
+priv fn parse(text: str) -> Config {
+    let c = Config {}
+    for line in text.lines() {
+        if line.starts_with("dpi=") {
+            let n = std.num.parse_u64(line[4..].trim()) ?? 0
+            c.dpi = if n >= 24 && n <= 480 { n.to_u32() } else { 0 }
+        }
+        if line.starts_with("url=") {
+            let value = line[4..].trim()
+            if value.is_empty() || value.len() > 4096 { continue }
+            c.url = if value.contains("://") { value.clone() } else { "https://$value" }
+        }
+    }
+    c
+}
+
+priv fn retry_delay(failures: u32) -> u64 {
+    std.num.min(failures.to_u64(), 6) * 5
+}

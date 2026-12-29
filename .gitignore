@@ -1,0 +1,9 @@
+.blood/
+.DS_Store
+/interFreund
+/interFreund-page
+/browser.conf
+/state/
+/ybrowser
+/ybrowser-page
+/*.tar.gz

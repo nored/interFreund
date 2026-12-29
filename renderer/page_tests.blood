@@ -1,0 +1,41 @@
+namespace renderer
+
+test "unsupported containers and absent audio hardware cannot claim playback" {
+    for t in ["","video/mp4","video/webm; codecs=vp9","audio/ogg","audio/mpeg","video/avi; codecs=h264","audio/wav; codecs=3"] {
+        assert web.HTMLMediaElement_can_play_type(t,true).is_empty()
+    }
+    assert web.HTMLMediaElement_can_play_type("audio/wav",false).is_empty()
+    assert web.HTMLMediaElement_can_play_type("audio/wav; codecs=1",true) == "maybe"
+    assert web.HTMLMediaElement_can_play_type("video/x-msvideo; codecs=\"MJPG\"") == "maybe"
+    assert web.HTMLMediaElement_can_play_type("video/avi; codecs=\"MJPG, 1\"",true) == "maybe"
+    assert web.HTMLMediaElement_can_play_type("video/avi; codecs=\"MJPG, 1\"",false).is_empty()
+    assert web.HTMLMediaElement_can_play_type("video/avi; codecs=\"MJPG, mp3\"",true).is_empty()
+}
+
+test "viewport scales the full page within the board budget" {
+    let small = options(1280,720,0)
+    assert small.width == 1920.0 && small.height == 1080.0
+    assert options(1280,720,96).width == 1280.0
+    assert options(1920,1080,192).width == 960.0
+    assert small.script_limit == 96 * MIB && small.memory_limit == 192 * MIB
+}
+
+test "the OS selects the page time zone" {
+    assert zone_name("/usr/share/zoneinfo/Europe/Berlin") == "Europe/Berlin"
+    assert zone_name("") == "UTC"
+}
+
+test "a smaller heap leaves the viewport and DPI unchanged" {
+    let reduced = options(1920,1080,96,40)
+    assert reduced.script_limit == 40 * MIB && reduced.memory_limit == 80 * MIB
+    assert reduced.width == 1920.0 && reduced.height == 1080.0
+    assert options(1280,720,0,0).script_limit == 16 * MIB
+    assert options(1280,720,0,512).script_limit == 96 * MIB
+}
+
+test "a small script heap leaves room for resident native data after restart" {
+    for limit in 16u64..33 {
+        let page = options(1920,1080,0,limit)
+        assert page.script_limit == limit * MIB && page.memory_limit == 64 * MIB
+    }
+}

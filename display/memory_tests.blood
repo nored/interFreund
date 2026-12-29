@@ -1,0 +1,64 @@
+namespace display
+
+priv const PI_INFO: str = "MemTotal: 430080 kB\nMemAvailable: 196608 kB\nCmaTotal: 262144 kB\nCmaFree: 131072 kB\n"
+
+test "firmware and reusable CMA are not deducted again" {
+    let m = readings(PI_INFO, std.u64.MAX, 0)
+    assert m.total == 430080 && m.available == 196608
+    assert m.cma == 262144 && m.free_cma == 131072
+    assert rss_limit(m) == 208 * 1024
+    assert heap_mib(m, 8100) == 73
+    assert heap_mib(m, 3600) == 77
+    assert can_capture(m, 8100)
+}
+
+test "low CMA affects discretionary work without exhausting Linux memory" {
+    let m = readings(PI_INFO, std.u64.MAX, 0)
+    m.available = 74 * 1024
+    assert can_capture(m, 8100)
+    m.free_cma = 1024
+    assert !can_capture(m, 8100)
+    assert m.available > LOW_KIB && rss_limit(m) == 208 * 1024
+    assert can_capture(m, 3600)
+}
+
+test "a smaller cgroup constrains the heap and prevents optional capture" {
+    let m = readings(PI_INFO, 160 * 1048576, 48 * 1048576)
+    assert m.available == 112 * 1024
+    assert heap_mib(m, 8100) == 33
+    let over = readings(PI_INFO, 1000, 1001)
+    assert over.available == 0 && heap_mib(over, 8100) == 16 && !can_capture(over, 8100)
+}
+
+test "absent CMA figures and unknown headroom are safe" {
+    let absent = readings("", std.u64.MAX, 0)
+    assert heap_mib(absent, 8100) == 48 && !can_capture(absent, 8100)
+    let m = readings("MemTotal: 327680 kB\nMemAvailable: 299000 kB\n", std.u64.MAX, 0)
+    assert rss_limit(m) == 160 * 1024
+    assert heap_mib(m, 8100) == 80
+    assert heap_mib(readings("MemTotal: 458752 kB\n", std.u64.MAX, 0), 8100) == 48
+}
+
+test "changing the CMA pool size cannot increase the script budget" {
+    let m = readings(PI_INFO, std.u64.MAX, 0)
+    m.cma = 128 * 1024
+    assert heap_mib(m, 8100) == 73
+    m.cma = 256 * 1024
+    assert heap_mib(m, 8100) == 73
+    m.available = 350 * 1024
+    assert heap_mib(m, 8100) == 96
+}
+
+test "session memory measurements survive a missing sample and a renderer restart" {
+    let samples = Samples {}
+    let m = readings(PI_INFO, std.u64.MAX, 0)
+    assert !record(mut samples, m, 48000, 10)
+    assert !record(mut samples, readings("", std.u64.MAX, 0), std.u64.MAX, 42)
+    m.free_cma = 9300
+    m.available = 79000
+    assert record(mut samples, m, 17000, 70)
+    assert samples.lowest == 79000 && samples.cma_lowest == 9300 && samples.rss_highest == 48000
+    assert !record(mut samples, m, 53000, 969)
+    assert record(mut samples, m, 15000, 970)
+    assert samples.rss_highest == 53000
+}

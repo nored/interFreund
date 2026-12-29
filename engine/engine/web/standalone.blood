@@ -1,0 +1,13 @@
+namespace web
+
+pub fn Host.offline() -> Host fails { std.sys.IoError } {
+    Host.new(net.Handle.offline()?, PageOptions { visuals: false })
+}
+
+pub fn Host.close(move h: Host) {
+    storage_flush(h)
+    let Host { io, tools, gl_pool, .. } = move h
+    io.close()
+    if move gl_pool is .Some(pool) { pool.close() }
+    tools.close()
+}
