@@ -1,0 +1,74 @@
+namespace renderer
+
+priv fn navigation_page() -> web.Page {
+    let p = web.Page.open(net.Handle.offline(), web.PageOptions { scripts: true, visuals: false })
+    let _ = p.set_content("<body></body>", "about:blank")
+    p
+}
+
+/// Only a real document replacement removes the marker from the global object.
+priv fn timer_reload(mut p: web.Page, delay_ms: u64) -> bool fails { web.LoadError, web.ScriptError } {
+    p.wait(.Load, 5000)?
+    assert p.pause_time() >= 0.0
+    let _ = p.evaluate("globalThis.beforeReload = true; setTimeout(() => location.reload(), $delay_ms)")?
+    assert p.step_time(delay_ms * 1_000_000)
+    p.wait(.Load, 5000)?
+    p.evaluate("typeof beforeReload === 'undefined'")? == "true"
+}
+
+test "periodic reloads keep replacing the main document" {
+    let p = navigation_page()
+    defer p.close()
+    for _i in 0..24 { assert timer_reload(mut p, 60_000)? }
+    assert !p.host.notes.contains("navigation limit reached")
+}
+
+test "a rapid reload loop stops and a later navigation can recover" {
+    let p = navigation_page()
+    defer p.close()
+    for _i in 0..10 { assert timer_reload(mut p, 10)? }
+    assert !timer_reload(mut p, 10)?
+    assert p.host.notes.contains("navigation limit reached")
+    assert timer_reload(mut p, 2000)?
+    for _i in 0..10 { assert timer_reload(mut p, 10)? }
+    assert !timer_reload(mut p, 10)?
+}
+
+test "a click can replace a document at the rapid navigation limit" {
+    let p = web.Page.open(net.Handle.offline(), web.PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<body></body>", "about:blank")
+    for _i in 0..10 { assert timer_reload(mut p, 10)? }
+    let _ = p.evaluate("""
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.onclick = () => location.reload();
+        document.body.appendChild(box);
+        true
+        """)?
+    p.set_checked("input", true)?
+    assert p.evaluate("document.querySelector('input') === null")? == "true"
+    assert timer_reload(mut p, 10)?
+}
+
+test "periodic history reloads in a frame leave its parent running" {
+    let p = web.Page.open(net.Handle.offline(), web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<iframe></iframe>", "https://example.test/")
+    p.wait(.Load, 5000)?
+    assert p.pause_time() >= 0.0
+    let owner = p.find("iframe")?
+    let _ = p.evaluate("globalThis.parentMarker = 42")?
+    for _i in 0..12 {
+        let .Some(child) = p.host.view.frames.lookup(owner.ix) else { assert false; return }
+        p.host.enter(child)
+        let _ = p.evaluate("setTimeout(() => history.go(0), 5000)")?
+        p.host.enter(p.top)
+        assert p.step_time(5_000_000_000)
+        let _ = p.catch_up()
+        p.wait(.Load, 5000)?
+        let .Some(next) = p.host.view.frames.lookup(owner.ix) else { assert false; return }
+        assert next != child
+    }
+    assert p.evaluate("parentMarker")? == "42"
+}

@@ -2,7 +2,7 @@
 namespace web
 
 /// `top` is the document of the window a client acts on: 0 but for popups in this process.
-pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: Option<SyncHook> = .None, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), priv hops: u32 = 0, pub action_deadline: u64 = std.u64.MAX }
+pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: Option<SyncHook> = .None, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), pub action_deadline: u64 = std.u64.MAX }
 
 /// What to wait for after `goto`.
 pub enum Wait {
@@ -40,7 +40,6 @@ pub struct ShotOptions {
 
 /// Refreshes followed by `goto`: a `<meta http-equiv=refresh>` with no more than this many seconds.
 const REFRESH_SECONDS: f64 = 1.0
-const MAX_REFRESHES: u32 = 10
 const IDLE_NS: u64 = 500_000_000
 /// No bitmap bigger than this many pixels: 1 GiB of RGBA.
 const MAX_SHOT_PIXELS: f64 = 268_435_456.0
@@ -179,7 +178,6 @@ pub fn Page.goto_timed(mut p: Page, url: str, timeout_ms: u64) -> Loaded fails {
     let until = deadline_in(timeout_ms)
     p.host.deadline = until
     let target = absolute(url)?
-    p.hops = 0
     p.host.view.arrival = .Auto
     if p.host.view.phase is .Empty { journal_begin(mut p.host, p.host.at, target, .None) } else { restart_window(mut p, target) }
     p.host.navigate(target, "")
@@ -188,7 +186,6 @@ pub fn Page.goto_timed(mut p: Page, url: str, timeout_ms: u64) -> Loaded fails {
 
 /// Load `text` as the document at `url`.
 pub fn Page.set_content(mut p: Page, text: str, url: str) -> Loaded {
-    p.hops = 0
     let place = if url.is_empty() { "about:blank" } else { base.own(url) }
     p.host.view.arrival = .Auto
     if p.host.view.phase is .Empty { journal_begin(mut p.host, p.host.at, place, .None) } else { restart_window(mut p, place) }

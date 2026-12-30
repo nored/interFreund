@@ -101,12 +101,17 @@ priv fn perform_input(mut rt: js.Runtime, move a: InputAction) -> bool {
 }
 
 priv fn send_input(mut p: Page, move a: InputAction) fails { LoadError } {
+    let _ = deliver_input(mut p, move a)?
+}
+
+/// True if the action replaced the document that held the target.
+priv fn deliver_input(mut p: Page, move a: InputAction) -> bool fails { LoadError } {
     p.host.deadline = std.num.min(p.action_deadline, deadline_in(INPUT_TIMEOUT))
     if p.host.deadline <= now() { fail late("input") }
     if !dispatch(mut p, .Input(move a)) {
         fail LoadError { kind: .Unsupported, message: "Input could not be delivered" }
     }
-    if pending_navigation(mut p) {
+    if pending_navigation(mut p, true) {
         while p.host.view.phase is .Requested {
             let until = p.host.deadline
             if !p.pump(until) { fail late("navigation") }
@@ -114,7 +119,9 @@ priv fn send_input(mut p: Page, move a: InputAction) fails { LoadError } {
         let t = now()
         if t >= p.host.deadline { fail late("navigation") }
         p.wait(.Load, (p.host.deadline - t) / 1_000_000)?
+        return true
     }
+    false
 }
 
 priv fn input_coordinate(mut p: Page, x: f32, y: f32) -> base.NodeId fails { LoadError } {
@@ -195,10 +202,8 @@ priv fn input_checked(d: dom.Document, node: base.NodeId, checked: bool) -> bool
 }
 priv fn input_check(mut p: Page, node: base.NodeId, at: base.Point, checked: bool) fails { LoadError } {
     if input_checked(p.host.doc, node, checked)? { return }
-    let hops = p.hops
-    send_input(mut p, InputAction { kind: .Click, node, at })?
     // The click led to another document, as with a filter that submits its form. The control is gone.
-    if p.hops != hops { return }
+    if deliver_input(mut p, InputAction { kind: .Click, node, at })? { return }
     if node.ix >= p.host.doc.nodes.len() || HTMLInputElement_checked(p.host.doc, node) != checked {
         fail LoadError { kind: .Unsupported, message: "The control did not change state" }
     }
