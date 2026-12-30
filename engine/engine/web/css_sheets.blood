@@ -39,14 +39,18 @@ pub struct RuleNode {
 /// The array scripts see and the sheets it holds.
 pub struct Adopted { pub root: js.Root, pub sheets: Vec<u32> = [] }
 
+@derive(Copy)
 pub struct StyleSheet { pub id: u32 = NO_SLOT }
 /// `None` for the sheets of a document or shadow root, else a rule or a sheet with rules in it.
+@derive(Copy)
 pub struct CSSRuleList { pub of: RulesOf = .None }
 @derive(Copy, Eq)
 pub enum RulesOf { None, Sheet(u32), Rule(u32) }
+@derive(Copy)
 pub struct StyleSheetList { pub root: base.NodeId = base.NO_NODE }
 @derive(Copy, Eq)
 pub enum MediaOf { None, Sheet(u32), Rule(u32) }
+@derive(Copy)
 pub struct MediaList { pub of: MediaOf = .None }
 
 // -- Keeping the cascade's sheets right ---------------------------------------------------------------
@@ -542,7 +546,7 @@ pub fn delete_rule(mut rt: js.Runtime, of: RulesOf, index: u32) fails { js.Throw
         }
     }
     drop_rule(mut rt.host, list[index])
-    let _ = try list.remove(index.to_u64())
+    let _ = list.try_remove(index.to_u64())
     put_rules(mut rt.host, of, move list)
 }
 pub fn CSSRuleList_length(rt: js.Runtime, this: Handle) -> u32 { rules_in(rt.host, rt.host.slots.css_rule_list.at[this.ix].of).len().to_u32() }

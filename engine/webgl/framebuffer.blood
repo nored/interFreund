@@ -11,7 +11,7 @@ priv struct Attachment {
     level: u32 = 0
     layer: u32 = 0
 }
-@derive(Copy)
+
 priv struct Frame {
     color: Attachment = Attachment {}
     depth: Attachment = Attachment {}
@@ -356,4 +356,3 @@ priv fn frame_call(mut g: Context, name: str, a: Args) -> Reply {
     else { return error(mut g,1280) }
     .Void
 }
-

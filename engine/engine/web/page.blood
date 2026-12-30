@@ -75,7 +75,8 @@ pub fn Page.release_io(move p: Page) -> net.Handle {
     seed.close()
     runtimes.drain_with { move rt => rt.close() }
     active.drain_with { move rt => rt.close() }
-    storage_flush(host)
+    release_caches(mut host.services)
+    let _ = host.flush_storage()
     let Host { io, tools, gl_pool, .. } = move host
     if move gl_pool is .Some(pool) { pool.close() }
     tools.close()

@@ -7,7 +7,6 @@ priv struct Func { name: str, v: Val, params: Vec<Param>, body: u64, early: bool
 priv struct Local { name: str, v: Val }
 priv struct Record { name:str, fields:Vec<Local> = [], n:u32 = 0 }
 /// A value read through a subscript that isn't constant, and where a write to it has to go.
-@derive(Copy)
 priv struct Indexed { from:Val, temp:Val, index:u32, steps:Steps }
 struct C {
     indexed: Vec<Indexed> = []
@@ -538,8 +537,7 @@ fn C.invoke(mut p: C, name: str, args: [Val]) -> Option<Val> fails { Bad } {
     for i in picks {
         p.steps -= 4
         if p.funcs[i].params.len() != args.len() { continue }
-        let fits = true
-        for j in 0..args.len() { if !same_type(p.funcs[i].params[j].v,args[j]) { fits = false; break } }
+        let fits = for j in 0..args.len() { if !same_type(p.funcs[i].params[j].v,args[j]) { break false } } else { true }
         // The last of several: prototypes come before their bodies.
         if fits { found = i }
     }

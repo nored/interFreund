@@ -159,8 +159,8 @@ priv fn request_layout(mut h:Host,reason:str,target:base.NodeId) -> bool {
     there
 }
 
-priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> bool {
-    let clean = clean
+priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,initial_clean:bool) -> bool {
+    let clean = initial_clean
     if !h.view.layout_dirty { return true }
     let absent = target.is_some() && h.o.layout_mode is .Demand | .Batch && no_box(h,target)
     if absent && !h.o.check_layout { return false }
@@ -407,7 +407,7 @@ priv fn sent_elsewhere(h: Host, n: base.NodeId) -> bool {
 
 /// Load what a lazy frame was given, if it still waits for that.
 priv fn wake_frame(mut h: Host, n: base.NodeId) {
-    if (try h.view.lazy.index_of(n)) is .Ok(i) { let _ = try h.view.lazy.remove(i) }
+    if (try h.view.lazy.index_of(n)) is .Ok(i) { let _ = h.view.lazy.try_remove(i) }
     if sent_elsewhere(h, n) { return }
     let _ = h.view.awake.insert(n.ix)
     replace_child_frame(mut h, n)
@@ -708,6 +708,7 @@ pub fn Host.reset(mut h: Host) {
     h.cssom = Cssom.new()
     h.bound.clear()
     h.network = NetworkState {}
+    detach_commit(mut h)
     service_reset(mut h.services)
     h.slots = Slots {}
     h.images.clear()
@@ -729,7 +730,7 @@ pub fn Host.reset(mut h: Host) {
 /// page surfaces. Transparent frames and print do not know their backdrop.
 /// The painter still rejects subpixel masks on layers, non-solid clips
 /// and transformed or large type.
-pub fn screen_paint(clip: base.Rect, scale: f32, backdrop: base.Color, print: bool, lcd_text: bool = false) -> paint.Options {
+priv fn screen_paint(clip: base.Rect, scale: f32, backdrop: base.Color, print: bool, lcd_text: bool = false) -> paint.Options {
     let lcd = lcd_text && !print && backdrop.a == 255
     paint.Options { clip, scale, backdrop, lcd }
 }

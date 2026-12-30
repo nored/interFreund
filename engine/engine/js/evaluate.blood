@@ -3,8 +3,8 @@ namespace js
 /// An eval has its own declarative environment. In sloppy code only var and
 /// function declarations cross it, into the nearest activation (or the global).
 /// A parameter list is a separate lexical layer before the function body.
-priv fn direct_eval(mut rt: Runtime, arg: Value, frame: Frame) -> Value fails { Throw } {
-    let arg = web.eval_code(mut rt, arg)?
+priv fn direct_eval(mut rt: Runtime, input: Value, frame: Frame) -> Value fails { Throw } {
+    let arg = web.eval_code(mut rt, input)?
     if !arg.is_string() { return arg }
     may_eval(mut rt)?
     let source = rt.to_wtf8(arg)

@@ -115,7 +115,7 @@ priv fn button_command(mut rt: js.Runtime, n: base.NodeId) {
     if command.is_empty() || !html_event(mut rt, target, "command", false, true) { return }
     if html_tag(rt.host.doc, target) == "dialog" {
         let v = base.own(ha(rt.host.doc, n, "value"))
-        if command == "show-modal" { let _ = try HTMLDialogElement_show_modal(mut rt, target) }
+        if command == "show-modal" { HTMLDialogElement_show_modal(mut rt, target) catch { js.Throw { v: reason } => report_event_error(mut rt, reason) } }
         if command == "request-close" { HTMLDialogElement_request_close(mut rt, target, .Some(v)) }
         else if command == "close" { HTMLDialogElement_close(mut rt, target, .Some(v)) }
     }

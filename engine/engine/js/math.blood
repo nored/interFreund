@@ -136,7 +136,7 @@ priv fn precise_sum(mut rt: Runtime, items: Value) -> f64 fails { Throw } {
     let it = rt.iterate(items)?
     while rt.step(it)? is .Some(v) {
         if !v.is_number() {
-            let _ = try rt.close_iter(it)
+            rt.close_after_throw(it)
             fail rt.type_error("Expected a number")
         }
         sum.add(v.as_num())

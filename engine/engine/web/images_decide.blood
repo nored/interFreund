@@ -170,7 +170,7 @@ priv fn waits_for_view(h: Host, n: base.NodeId) -> bool {
 
 priv fn drop_lazy(mut h: Host, n: base.NodeId) {
     if h.view.lazy.is_empty() { return }
-    if (try h.view.lazy.index_of(n)) is .Ok(i) { let _ = try h.view.lazy.remove(i) }
+    if (try h.view.lazy.index_of(n)) is .Ok(i) { let _ = h.view.lazy.try_remove(i) }
 }
 
 /// Lazy images are judged by where they are when the page is drawn. Before the load event that happens only if loading takes

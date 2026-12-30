@@ -3,6 +3,7 @@
 /// or skipping a transition rejects its `ready` promise while allowing page updates through.
 namespace web
 
+@derive(Copy)
 pub struct ViewTransition {
     pub update: js.Value = js.UNDEFINED
     pub ready: js.Value = js.UNDEFINED

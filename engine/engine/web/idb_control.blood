@@ -49,7 +49,7 @@ priv struct SavedStore {
     indexes: Vec<SavedIndex> = []
     rows: Vec<SavedRow> = []
 }
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct SavedRow { key: u32, value: u32 }
 @derive(std.Json)
 priv struct SavedIndex { name: str, path: SavedPath, unique: bool, multi: bool }
@@ -173,7 +173,7 @@ priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> 
 
 /// Other write transactions may still be active on disjoint stores.
 /// A controller snapshot must not publish their provisional rows or
-/// auto-increment counters. The committing writer has dropped its undo.
+/// auto-increment counters. Keep undo rows rooted until packing finishes.
 priv fn snapshot_store(rt:js.Runtime, db:u32, store:u32, writer:u32) -> view IdbStore from { rt } {
     if writer != NO_SLOT && rt.host.slots.idb_transaction.at[writer].undo.get_view(store) is .Some(old) {
         return old
@@ -188,7 +188,7 @@ priv fn pack_db(mut rt: js.Runtime, ix: u32) -> str fails { NotFound, js.Throw }
         let writer = NO_SLOT
         for tx in rt.host.slots.idb_database.at[ix].transactions {
             let t = unwrap(rt,tx).ix
-            if rt.host.slots.idb_transaction.at[t].undo.contains(i.to_u32()) { writer=t; break }
+            if !rt.host.slots.idb_transaction.at[t].done && rt.host.slots.idb_transaction.at[t].undo.contains(i.to_u32()) { writer=t; break }
         }
         let store: view IdbStore = snapshot_store(rt,ix,i.to_u32(),writer)
         if store.deleted { continue }
@@ -268,7 +268,7 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
     for i in 0..cells.len() {
         if cells[i] is .View { buffer, off, size, kind, data, tracking } {
             let buf = out.get(buffer.to_u64())?
-            out[i] = js.restore_idb_view(mut rt, buf, off, size, kind, data, tracking)?
+            out[i] = js.restore_idb_view(mut rt, buf, off, size, kind, js.ViewOptions { data, tracking })?
         }
     }
     for i in 0..cells.len() {
@@ -318,7 +318,7 @@ priv fn unpack_db(mut rt: js.Runtime, name: str, body: str, chain: u64, revision
 }
 
 priv fn db_origin(h: Host) -> str {
-    if !h.tools.on || h.view.opaque_origin { return "null" }
+    if (!h.tools.on && h.platform.session_name.is_empty()) || h.view.opaque_origin { return "null" }
     h.storage_origin(h.at)
 }
 
@@ -382,10 +382,10 @@ priv fn refresh_database(mut rt: js.Runtime, db: u32) {
     }
 }
 
-priv fn restore_databases(mut rt: js.Runtime) {
-    if rt.host.tools.databases.is_empty() { return }
+priv fn restore_databases(mut rt: js.Runtime) -> bool {
     let origin = db_origin(rt.host)
-    if origin == "null" { return }
+    if origin == "null" { return true }
+    if !load_databases(mut rt.host, origin) { return false }
     for i in 0..rt.host.tools.databases.len() {
         let img: view DatabaseImage = rt.host.tools.databases[i]
         if img.origin != origin || img.body.is_empty() || rt.host.platform.realm.databases.contains(img.name) { continue }
@@ -393,39 +393,109 @@ priv fn restore_databases(mut rt: js.Runtime) {
         let body = img.body.clone()
         let chain = img.chain
         let revision = img.revision
-        unpack_db(mut rt, name, body, chain, revision) catch { _ => rt.host.note("IndexedDB snapshot could not be restored") }
+        unpack_db(mut rt, name, body, chain, revision) ?? return false
     }
+    true
 }
 
-priv fn publish_database(mut rt: js.Runtime, db: u32, deleted: bool) {
-    rt.host.tools.database_revision += 1
+priv const API_COMMIT: u32 = 0x49444243
+priv const API_DELETE: u32 = 0x49444244
+
+/// Prepare a candidate without publishing it. The caller retains the undo
+/// rows and the transaction's store locks until the I/O thread replies.
+priv fn publish_database(mut rt: js.Runtime, db: u32, deleted: bool, target:js.Value) -> js.Value {
     let origin = db_origin(rt.host)
-    if origin == "null" { return }
+    if origin == "null" { return js.NULL }
+    let disk = !rt.host.platform.session_name.is_empty()
     let name = rt.host.slots.idb_database.at[db].name.clone()
     let body = if deleted { "" } else { pack_db(mut rt, db) ?? "" }
-    if !deleted && body.is_empty() { rt.host.note("IndexedDB snapshot too large or unsupported") }
-    let revision = rt.host.tools.database_revision
+    if !deleted && body.is_empty() {
+        return win_error(mut rt,"QuotaExceededError","Database exceeds the storage limit").v
+    }
+    let revision = rt.host.tools.database_revision + 1
     let prior = rt.host.slots.idb_database.at[db].image_revision
     let chain = revision
     for img in rt.host.tools.databases {
         if img.origin == origin && img.name == name && img.revision == prior && img.chain != 0 &&
             img.chain == rt.host.slots.idb_database.at[db].image_chain { chain = img.chain }
     }
-    // Never refresh over local rows which could not be published. A stale
-    // writer, recreate or external replacement starts a separate chain.
-    if body.is_empty() { chain = 0 }
-    rt.host.slots.idb_database.at[db].image_chain = 0
-    if replace_image(mut rt.host.tools.databases, DatabaseImage { origin, name, body, dirty: true, chain, revision }) {
-        rt.host.slots.idb_database.at[db].image_chain = chain
-        rt.host.slots.idb_database.at[db].image_revision = revision
-    } else {
-        rt.host.note("IndexedDB context snapshot limit reached")
+    if deleted { chain = 0 }
+    let next = rt.host.tools.databases.clone()
+    let image = DatabaseImage { origin:origin.clone(), name, body, dirty:rt.host.tools.on, chain, revision }
+    if !replace_image(mut next, image.clone()) {
+        return win_error(mut rt,"QuotaExceededError","Database storage is full").v
     }
+    if disk {
+        let id = rt.host.io.local_id()
+        if !write_databases(mut rt.host,id,origin,next) {
+            return win_error(mut rt,"UnknownError","Could not queue the database write").v
+        }
+        let root = rt.root(target)
+        let api = if deleted { API_DELETE } else { API_COMMIT }
+        rt.host.services.db_write = id.raw
+        rt.host.services.db_image = move image
+        rt.host.loads.insert(id.raw,Pending { doc:rt.host.at, what:.Bound { api,token:root.ix } })
+        rt.host.active += 1
+        return js.UNDEFINED
+    }
+    rt.host.tools.databases = move next
+    rt.host.tools.database_revision = revision
+    rt.host.slots.idb_database.at[db].image_chain = chain
+    rt.host.slots.idb_database.at[db].image_revision = revision
+    js.NULL
+}
+
+priv fn take_commit(mut h:Host) -> DatabaseImage {
+    h.services.db_write = 0
+    std.mem.replace(mut h.services.db_image,DatabaseImage { origin:"", name:"", body:"" })
+}
+
+/// Navigation can destroy the initiating realm before its acknowledgement.
+/// A later profile read is ordered after the write on the same I/O queue.
+priv fn detach_commit(mut h:Host) {
+    if h.services.db_write == 0 { return }
+    let pending = take_commit(mut h)
+    h.tools.databases.retain { image => image.origin != pending.origin }
+    for site in mut h.services.sites {
+        if site.origin == pending.origin { site.databases = false }
+    }
+}
+
+priv fn database_reply(mut rt:js.Runtime, token:u32, deleted:bool, event:net.Event) {
+    if event_id(event) != rt.host.services.db_write { return }
+    let root = js.Root { ix:token }
+    defer { rt.unroot(root) }
+    let target = rt.rooted(root)
+    let image = take_commit(mut rt.host)
+    let revision = image.revision
+    let chain = image.chain
+    let ok = if event is .Done { bytes, .. } { !bytes.is_empty() } else { false }
+    let error = js.NULL
+    if ok && replace_image(mut rt.host.tools.databases,move image) {
+        rt.host.tools.database_revision = revision
+        if !deleted {
+            let db = rt.host.slots.idb_transaction.at[unwrap(rt,target).ix].db
+            rt.host.slots.idb_database.at[db].image_chain = chain
+            rt.host.slots.idb_database.at[db].image_revision = revision
+        }
+    } else {
+        error = win_error(mut rt,"UnknownError","Could not commit the database").v
+    }
+    if deleted { complete_delete(mut rt,target,error) }
+    else { complete_transaction(mut rt,target,error) }
 }
 
 namespace js
 
-pub fn restore_idb_view(mut rt: Runtime, buf: Value, off: u64, size: u64, kind: u32, data: bool, tracking: bool) -> Value fails { Throw } {
+@derive(Copy)
+pub struct ViewOptions {
+    pub data: bool
+    pub tracking: bool
+}
+
+pub fn restore_idb_view(mut rt: Runtime, buf: Value, off: u64, size: u64, kind: u32, options: ViewOptions) -> Value fails { Throw } {
+    let data = options.data
+    let tracking = options.tracking
     if rt.class_of(buf) != CLASS_ARRAY_BUFFER || kind >= WIDTHS.len() { fail rt.type_error("Invalid stored view") }
     if !data && (off % WIDTHS[kind] != 0 || size % WIDTHS[kind] != 0) { fail rt.type_error("Invalid stored view size") }
     let proto = rt.proto(if data { P_DATA_VIEW } else { P_INT8_ARRAY + kind })
@@ -438,5 +508,5 @@ pub fn restore_idb_view(mut rt: Runtime, buf: Value, off: u64, size: u64, kind: 
 namespace web
 
 pub fn Host.database_commit_pending(h: Host) -> bool {
-    h.scheduler.alarms.any({ a => a.kind is .DatabaseCommit })
+    h.services.db_write != 0 || h.scheduler.alarms.any({ a => a.kind is .DatabaseCommit })
 }

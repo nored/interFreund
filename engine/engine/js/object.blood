@@ -500,7 +500,7 @@ pub fn Runtime.define_own(mut rt: Runtime, o: u32, key: Key, d: Desc) -> bool fa
                 }
             }
         }
-        CLASS_ARGUMENTS => { return define_argument(mut rt, o, key, d)? }
+        CLASS_ARGUMENTS => { return define_argument(mut rt, o, key, d) }
         CLASS_HOST_EXOTIC | CLASS_HOST_ALL => {
             rt.desc = d
             if rt.exotic(EXOTIC_DEFINE, o, key, d.value)? { return rt.ret.bits != FALSE.bits }
@@ -578,7 +578,7 @@ priv fn ordinary_define(mut rt: Runtime, o: u32, key: Key, d: Desc) -> bool {
     true
 }
 
-priv fn define_argument(mut rt: Runtime, o: u32, key: Key, d: Desc) -> bool fails { Throw } {
+priv fn define_argument(mut rt: Runtime, o: u32, key: Key, d: Desc) -> bool {
     let slot = arg_slot(rt, o, key)
     if slot == 0 { return ordinary_define(mut rt, o, key, d) }
     let e = d

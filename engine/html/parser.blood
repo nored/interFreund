@@ -110,9 +110,9 @@ pub fn Parser.is_cut(p: Parser) -> bool { p.cut }
 priv fn cut_input(mut p: Parser) {
     p.cut = true
     p.ended = true
-    for i in 0..p.segments.len() {
-        p.segments[i].text.clear()
-        p.segments[i].at = 0
+    for segment in mut p.segments {
+        segment.text.clear()
+        segment.at = 0
     }
 }
 

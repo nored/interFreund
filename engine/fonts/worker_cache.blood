@@ -4,7 +4,7 @@
 namespace fonts
 
 pub struct WebCache {
-    priv items:Vec<Decoded> = []
+    priv items: Vec<Decoded> = []
     priv cost:u64 = 0
 }
 
@@ -35,9 +35,15 @@ pub fn FontDb.load_cached(mut db:FontDb, id:WebId,move bytes:Vec<u8>,mut cache:W
     let size = db.files[file].data.len()
     let cost = bytes.len()+size+db.entries[index].info.coverage.len()*4+2048
     if cost>4194304 { return true }
-    while cache.cost+cost>8388608 || cache.items.len()>=16 {
-        let old = cache.items.remove(0) catch { NotFound {} => return true }
-        cache.cost -= old.cost
+    let drop_count: u64 = 0
+    while cache.cost + cost > 8388608 || cache.items.len() - drop_count >= 16 {
+        cache.cost -= cache.items[drop_count].cost
+        drop_count += 1
+    }
+    if drop_count > 0 {
+        let keep = cache.items.len() - drop_count
+        for i in 0..keep { cache.items.swap(i, i + drop_count) }
+        cache.items.truncate(keep)
     }
     cache.items.push(Decoded { raw:move bytes,data:db.files[file].data.clone(),info:db.entries[index].info.clone(),base:db.entries[index].base,cost })
     cache.cost += cost

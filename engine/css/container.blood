@@ -117,11 +117,11 @@ priv fn query_container(e:Engine, st:Styles, d:dom.Document, n:base.NodeId, text
     false
 }
 
-priv fn container_condition(e:Engine,st:Styles,d:dom.Document,n:base.NodeId,s:Src,start:u32,end:u32,u:Units,style:bool,depth:u32) -> Option<bool> {
+priv fn container_condition(e:Engine,st:Styles,d:dom.Document,n:base.NodeId,s:Src,start:u32,limit:u32,u:Units,style:bool,depth:u32) -> Option<bool> {
     if depth > 24 { return .None }
     let a = start
-    skip_ws(s,mut a,end)
-    let z = end_trim(s,a,end)
+    skip_ws(s,mut a,limit)
+    let z = end_trim(s,a,limit)
     if a >= z { return .None }
     let i = a
     while i < z {

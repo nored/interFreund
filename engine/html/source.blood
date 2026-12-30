@@ -99,8 +99,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         let end = std.num.min(s.raw.len(), s.consumed + GUESS_PIECE)
         if !(s.guess is .Never) {
             // The first bytes past ASCII decide. All before them reads the same in any of these encodings.
-            let high = false
-            for i in s.consumed..end { if s.raw[i] >= 128 { high = true; break } }
+            let high = for i in s.consumed..end { if s.raw[i] >= 128 { break true } } else { false }
             if high {
                 let e = guess_encoding(s.raw.view_of()[s.consumed..], s.guess)
                 s.guess = .Never
@@ -258,6 +257,7 @@ priv fn prescan(b: [u8]) -> Option<u64> {
     xml_encoding(b)
 }
 
+@derive(Copy)
 priv enum HeadScan { Found(u64), Over, More }
 
 /// Look for an encoding in the head beyond the first bytes, as Chrome does: until a tag that doesn't belong in it.

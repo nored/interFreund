@@ -240,7 +240,7 @@ priv fn rule_code(rule: str) -> u32 { if rule.is_empty() { 0 } else { rule.len()
 priv const MOST_REPEATS: u32 = 100
 
 /// `again`: a script asked for it just now, so `load` or `error` follows even if it's the picture it had.
-priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, again: bool = false) {
+priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, force: bool = false) {
     let abs = if url.is_empty() { Option<str>.None } else { h.resolve(url) }
     if abs is .Some(u) {
         let priority = fetch_priority(h.doc, n, .Auto)
@@ -252,7 +252,7 @@ priv fn show_image(mut h: Host, n: base.NodeId, url: str, density: f32, again: b
         }
         let old = h.view.images.lookup(n.ix)
         let same = old is .Some(o) && o.ix == ix
-        let again = again || same && (old ?? ImageUse { ix, density }).rule != rule_code(rule)
+        let again = force || same && (old ?? ImageUse { ix, density }).rule != rule_code(rule)
         let repeats: u32 = if same && again { (old ?? ImageUse { ix, density }).repeats + 1 } else { 0 }
         let moved = !same || !(old is .Some(o) && o.density == density) || !h.images[ix].element_use
         h.images[ix].element_use = true

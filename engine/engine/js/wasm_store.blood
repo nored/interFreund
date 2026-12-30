@@ -15,8 +15,10 @@ priv struct Instance {
     data: Vec<bool> = []
     elements: Vec<Vec<Slot>> = []
 }
+@derive(Copy)
 priv struct Mem { limits: Limits, obj: js.Value, buffer: js.Value, index: u32 }
 priv struct Table { limits: Limits, obj: js.Value, items: Vec<Slot> }
+@derive(Copy)
 priv struct Cell { t: u8, writable: bool, obj: js.Value, value: Slot }
 priv struct Tag { obj: js.Value, sig: Sig }
 priv struct Realm { dispatcher: u32, proto: Vec<js.Value> }

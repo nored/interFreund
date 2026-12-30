@@ -35,7 +35,7 @@ pub struct Canvas {
     priv line: Vec<u8>
 }
 
-@derive(Copy)
+
 priv struct State { m: base.Affine, clip: Clip, masks: u64 }
 
 /// A layer in progress: what to go back to, and how to put the layer on it.
@@ -95,7 +95,7 @@ pub fn Canvas.new(w: u32, h: u32) -> Canvas { Canvas.over(Bitmap.new(w, h)) }
 pub fn Canvas.over(move bm: Bitmap) -> Canvas {
     if !fits(bm.w, bm.h) { bm = no_image() }
     let need = bm.w.to_u64() * bm.h.to_u64() * 4
-    while bm.px.len() < need { bm.px.push(0) }
+    if bm.px.len() < need { bm.px.resize_u8(need,0) }
     Canvas {
         w: bm.w, h: bm.h, ox: 0, oy: 0, m: base.IDENTITY
         clip: Clip { x0: 0, y0: 0, x1: bm.w.to_i32(), y1: bm.h.to_i32() }
@@ -360,9 +360,9 @@ fn Canvas.need_line(mut c: Canvas, w: u32) {
 }
 
 /// Paints a device box with coverage at its edges.
-fn Canvas.box_ink(mut c: Canvas, b: Box, ink: Ink, img: Bitmap) {
+fn Canvas.box_ink(mut c: Canvas, bounds: Box, ink: Ink, img: Bitmap) {
     if ink.sh.kind is .Nothing || c.clip.is_empty() { return }
-    let b = Box { x0: snap(b.x0), y0: snap(b.y0), x1: snap(b.x1), y1: snap(b.y1) }
+    let b = Box { x0: snap(bounds.x0), y0: snap(bounds.y0), x1: snap(bounds.x1), y1: snap(bounds.y1) }
     let x0 = imax(c.clip.x0, to_px(b.x0.floor()))
     let y0 = imax(c.clip.y0, to_px(b.y0.floor()))
     let x1 = imin(c.clip.x1, to_px(b.x1.ceil()))
@@ -458,20 +458,28 @@ pub fn Canvas.tile(mut c: Canvas, img: Bitmap, area: base.Rect, tile: base.Rect,
     c.fill_texture(p, .NonZero, img, m, all, all.w + gap.w / sx, all.h + gap.h / sy, true, q, alpha, blend)
 }
 
+@derive(Copy)
+pub struct PatternRepeat {
+    pub repeat_x: bool
+    pub repeat_y: bool
+}
+
 /// Fills a path with a bitmap as a pattern (canvas `createPattern`, SVG `<pattern>`). `m` maps
 /// the bitmap's pixels to the path's space. Where it doesn't repeat, outside is transparent.
-pub fn Canvas.fill_pattern(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: base.Affine, repeat_x: bool, repeat_y: bool, q: Sampling, alpha: f32, blend: Blend) {
+pub fn Canvas.fill_pattern(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: base.Affine, repeat: PatternRepeat, q: Sampling, alpha: f32, blend: Blend) {
+    let repeat_x = repeat.repeat_x
+    let repeat_y = repeat.repeat_y
     if !img.is_sane() { return }
     let all = base.Rect { x: 0.0, y: 0.0, w: img.w.to_f32(), h: img.h.to_f32() }
     c.fill_texture(p, rule, img, m, all, if repeat_x { all.w } else { 0.0 }, if repeat_y { all.h } else { 0.0 }, false, q, alpha, blend)
 }
 
 /// `step_*` are in bitmap pixels, 0 for no repeating.
-fn Canvas.fill_texture(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: base.Affine, src: base.Rect, step_x: f32, step_y: f32, clamp: bool, q: Sampling, alpha: f32, blend: Blend) {
+fn Canvas.fill_texture(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: base.Affine, src: base.Rect, step_x: f32, step_y: f32, clamp: bool, quality: Sampling, alpha: f32, blend: Blend) {
     let a = alpha_byte(alpha)
     if (a == 0 && blend is .SrcOver) || c.clip.is_empty() { return }
     let whole = c.m.mul(m)
-    let lod = if q is .Smooth | .Cubic { mip_level(whole, src.w.ceil().to_u32(), src.h.ceil().to_u32()) } else { 0.0 }
+    let lod = if quality is .Smooth | .Cubic { mip_level(whole, src.w.ceil().to_u32(), src.h.ceil().to_u32()) } else { 0.0 }
     let level = lod.to_u32()
     let fraction = ((lod - level.to_f32()) * 256.0 + 0.5).to_u32()
     let smaller = no_image()
@@ -490,7 +498,7 @@ fn Canvas.fill_texture(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: b
         }
         let shift = base.Affine { e: x.to_f32(), f: y.to_f32(), ..base.IDENTITY }
         let all = base.Rect { x: 0.0, y: 0.0, w: w.to_f32(), h: h.to_f32() }
-        c.fill_texture(p, rule, cropped, m.mul(shift), all, step_x, step_y, clamp, q, alpha, blend)
+        c.fill_texture(p, rule, cropped, m.mul(shift), all, step_x, step_y, clamp, quality, alpha, blend)
         return
     }
     for i in 0..level { smaller = if i == 0 { halve(img) } else { halve(smaller) } }
@@ -502,9 +510,9 @@ fn Canvas.fill_texture(mut c: Canvas, p: Path, rule: FillRule, img: Bitmap, m: b
     let ky = bh.to_f32() / img.h.to_f32()
     let unscale = base.Affine { a: 1.0 / kx, b: 0.0, c: 0.0, d: 1.0 / ky, e: 0.0, f: 0.0 }
     let .Some(inv) = invert(whole.mul(unscale)) else { return }
-    let q = if (q is .Cubic && lod > 0.0) || (q is .Linear && (inv.b != 0.0 || inv.c != 0.0)) {
+    let q = if (quality is .Cubic && lod > 0.0) || (quality is .Linear && (inv.b != 0.0 || inv.c != 0.0)) {
         Sampling.Smooth
-    } else { q }
+    } else { quality }
     let t = Texture {
         x0: imin(imax(to_px((src.x * kx).floor()), 0), bw.to_i32() - 1)
         y0: imin(imax(to_px((src.y * ky).floor()), 0), bh.to_i32() - 1)
@@ -532,8 +540,8 @@ fn Canvas.cover(mut c: Canvas, m: Mask, x: i32, y: i32, px: u32, table: u64) {
     let n = (x1 - x0).to_u64()
     if table < 264 && c.scan.cov.len() < n { c.scan.cov = Vec.filled(n, 0) }
     if c.half.is_empty() && c.clip.mask == NO_MASK && !c.clip.soft {
-        for y in 0..(y1 - y0).to_u32() {
-            let dy = y0 + y.to_i32()
+        for row in 0..(y1 - y0).to_u32() {
+            let dy = y0 + row.to_i32()
             let at = (dy - t).to_u64() * m.w.to_u64() + from
             if table < 264 {
                 text_row(mut c.scan.cov, m.a[at..at + n], table)

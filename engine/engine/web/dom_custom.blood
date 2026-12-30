@@ -295,8 +295,7 @@ priv fn custom_native(mut rt: js.Runtime, id: u32, a: js.Args) {
 priv fn react(mut rt: js.Runtime, n: base.NodeId) {
     loop {
         let list = rt.host.dom.custom.reactions.remove(n.ix) ?? []
-        if list.is_empty() { return }
-        let r = list.remove(0) catch { NotFound {} => return }
+        let .Some(r) = list.try_remove(0) else { return }
         if !list.is_empty() { rt.host.dom.custom.reactions.insert(n.ix, move list) }
         run_reaction(mut rt, n, r)
     }
@@ -390,8 +389,8 @@ priv fn build(mut rt: js.Runtime, n: base.NodeId, d: u32) fails { js.Throw } {
     let c = rt.host.dom.custom.defs[d].ctor
     rt.host.dom.custom.constructing.push(d)
     let r = try rt.construct(c, [])
-    let _ = try rt.host.dom.custom.constructing.pop()
-    let _ = try rt.host.dom.custom.defs[d].building.pop()
+    let _ = rt.host.dom.custom.constructing.try_pop()
+    let _ = rt.host.dom.custom.defs[d].building.try_pop()
     if r? != element { fail rt.type_error("The custom element constructor returned another object") }
 }
 
@@ -466,7 +465,7 @@ priv fn custom_create(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, p
 priv fn construct_now(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, d: u32) -> base.NodeId fails { js.Throw } {
     rt.host.dom.custom.constructing.push(d)
     let result = try rt.construct(rt.host.dom.custom.defs[d].ctor, [])
-    let _ = try rt.host.dom.custom.constructing.pop()
+    let _ = rt.host.dom.custom.constructing.try_pop()
     let v = result?
     let r = unwrap(rt, v)
     if r.cls < CLS_HTML_ELEMENT || r.cls > CLS_HTML_ELEMENT_END { fail rt.type_error("The custom element constructor didn't return an HTMLElement") }

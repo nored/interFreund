@@ -132,8 +132,8 @@ priv fn collect_columns(mut c:Ctx,mut t:Table,fixed:bool) {
 }
 
 /// The part of a spanning cell's percentage that its columns don't have yet goes to those without one.
-priv fn spread_percent(mut v:Vec<Col>,i:u32,n:u32,percent:f32) {
-    let percent = percent
+priv fn spread_percent(mut v:Vec<Col>,i:u32,n:u32,initial_percent:f32) {
+    let percent = initial_percent
     let count:f32 = 0.0
     let sum:f32 = 0.0
     for j in i..i + n {

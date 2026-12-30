@@ -2,6 +2,7 @@
 /// queue, and each job runs the most urgent of those that are ready then.
 namespace web
 
+@derive(Copy)
 priv struct PriorityTask {
     priv id: u32
     priv promise: js.Root
@@ -38,7 +39,7 @@ priv fn task_rank(rt: js.Runtime, t: PriorityTask) -> u32 {
     let rank: u32 = match p { .UserBlocking => 1, .UserVisible => 3, .Background => 5 }
     if rt.rooted(t.callback).is_undefined() { rank - 1 } else { rank }
 }
-priv fn task_turn(mut rt: js.Runtime, id: u32) fails { js.Throw } {
+priv fn task_turn(mut rt: js.Runtime, id: u32) {
     let best: Option<u64> = .None
     let low: u32 = 99
     for i in 0..rt.host.platform.realm.tasks.len() {
@@ -60,7 +61,7 @@ priv fn task_turn(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     rt.resolve(promise, v)
 }
 priv fn take_task(mut rt: js.Runtime, i: u64) -> (js.Value, js.Value) {
-    let t = rt.host.platform.realm.tasks.remove(i) catch { _ => return (js.UNDEFINED, js.UNDEFINED) }
+    let t = rt.host.platform.realm.tasks.remove(i) ?? return (js.UNDEFINED, js.UNDEFINED)
     let out = (rt.rooted(t.promise), rt.rooted(t.callback))
     rt.unroot(t.promise)
     rt.unroot(t.callback)

@@ -14,7 +14,7 @@ priv struct Segment {
     box: u32
 }
 
-@derive(Copy)
+
 priv struct Junction { across: Option<Segment> = .None, down: Option<Segment> = .None }
 
 priv fn rank_style(s: css.BorderStyle) -> u32 {

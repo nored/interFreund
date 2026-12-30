@@ -185,13 +185,12 @@ priv fn finish_registration(mut cache: VarCache, mut st: Styles, id: u32, regs: 
     let a = st.resolved[id].vars
     // Compare the delta against the effective parent, not just its
     // local entries. Both share the same fallback chain by construction.
-    let same = true
-    for i in 0..a.len() {
+    let same = for i in 0..a.len() {
         let v = inherited_var(st,owner,a.keys_view()[i])
         if a.values_view()[i] is .Some(text) {
-            if !(v is .Some(raw) && raw == text) { same = false; break }
-        } else if v.is_some() { same = false; break }
-    }
+            if !(v is .Some(raw) && raw == text) { break false }
+        } else if v.is_some() { break false }
+    } else { true }
     if same {
         st.resolved[id].vars = Map.new()
         st.resolved[id].var_source = owner

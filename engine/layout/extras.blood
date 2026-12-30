@@ -359,8 +359,7 @@ priv fn overhang(c:Ctx,b:u32,pair:(u32,u32),back:bool) -> f32 {
     if beside == NONE { return 0.0 }
     let most = c.tx(note).size/2.0
     let x = c.t.boxes[beside]
-    let blank = true
-    for byte in c.t.text.view_of()[x.text_from..x.text_to] { if byte != ' ' { blank = false; break } }
+    let blank = for byte in c.t.text.view_of()[x.text_from..x.text_to] { if byte != ' ' { break false } } else { true }
     if blank {
         // A space at the edge of a line isn't there.
         if text_beside(c,beside,back) == NONE { return 0.0 }

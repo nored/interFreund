@@ -26,10 +26,9 @@ pub fn Host.storage_edit(mut h: Host, origin: str, session: bool, key: Option<st
         if h.platform.areas[j].origin == origin && h.platform.areas[j].session == session { i=j; break }
     }
     if i == h.platform.areas.len() {
-        if value.is_none() { return true }
         if i >= 4096 { return false }
         let file = if session { "" } else { storage_file(h.platform.session_name,origin) }
-        let data = storage_load(mut h,file)
+        let data = storage_load(mut h,file) ?? return false
         h.platform.areas.push(StorageArea { origin:base.own(origin),session,data:move data,file:move file })
     }
     if key is .Some(k) {
@@ -61,7 +60,7 @@ pub fn Host.receive_storage_change(mut h: Host, origin: str, move key: Option<st
     for j in 0u32..i { if !h.platform.areas[j].session && h.platform.areas[j].origin == origin { i=j; break } }
     if i == h.platform.areas.len() {
         let file = storage_file(h.platform.session_name,origin)
-        let data = storage_load(mut h,file)
+        let data = storage_load(mut h,file) ?? return
         h.platform.areas.push(StorageArea { origin:base.own(origin),session:false,data:move data,file:move file })
     }
     if key is .Some(k) {
@@ -193,9 +192,10 @@ pub fn Host.storage_origin(h: Host, doc: u32) -> str {
 /// Inspect or remove the per-realm registry entries without invoking script,
 /// opening a new realm, or moving JS values across heaps. Outstanding JS
 /// handles retain their current data until released by the caller.
-pub fn Page.storage_registry(mut p: Page, origin: str, caches: bool, remove: Option<str>, clear: bool) -> Vec<str> {
+priv fn Page.storage_registry(mut p: Page, origin: str, caches: bool, remove: Option<str>, clear: bool) -> Vec<str> {
     let names: Vec<str> = []
     if caches {
+        if !load_site(mut p.host, origin) { return names }
         // Cache handles are ephemeral wrappers. The origin store survives
         // navigation and may also have been opened from a worker.
         for store in mut p.host.services.caches {
@@ -204,6 +204,7 @@ pub fn Page.storage_registry(mut p: Page, origin: str, caches: bool, remove: Opt
             if clear || (remove is .Some(k) && store.name == std.utf16.utf8_to_utf16(k)) { store.live = false }
             names.push(move name)
         }
+        if clear || remove.is_some() { site_changed(mut p.host, origin) }
         names.sort()
         return names
     }

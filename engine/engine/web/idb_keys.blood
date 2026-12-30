@@ -51,6 +51,12 @@ pub fn IDBFactory_cmp(mut rt: js.Runtime, a: js.Value, b: js.Value) -> i16 fails
     key_order(first, second)
 }
 
+@derive(Copy)
+pub struct KeyRangeBounds {
+    pub open_lo: bool
+    pub open_hi: bool
+}
+
 pub struct IDBKeyRange {
     priv lower: js.Value = js.UNDEFINED
     priv upper: js.Value = js.UNDEFINED
@@ -79,7 +85,9 @@ pub fn IDBKeyRange_upper_bound(mut rt: js.Runtime, x: js.Value, open: bool) -> H
     let upper = idb_key_copy(mut rt, x)?
     add_idb_key_range(mut rt, IDBKeyRange { upper, hi: move hi, open_hi: open })
 }
-pub fn IDBKeyRange_bound(mut rt: js.Runtime, a: js.Value, b: js.Value, open_lo: bool, open_hi: bool) -> Handle fails { js.Throw } {
+pub fn IDBKeyRange_bound(mut rt: js.Runtime, a: js.Value, b: js.Value, bounds: KeyRangeBounds) -> Handle fails { js.Throw } {
+    let open_lo = bounds.open_lo
+    let open_hi = bounds.open_hi
     let lo = idb_bytes(mut rt, a)?
     let hi = idb_bytes(mut rt, b)?
     let order = key_order(lo, hi)

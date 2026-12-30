@@ -15,6 +15,7 @@ priv struct XContext { node: XNode, pos: u32 = 1, size: u32 = 1 }
 priv struct XStop {}
 
 /// Counts work down between looks at the clock.
+@derive(Copy)
 priv struct XBudget { left: u32 = 65536, deadline: u64 = 0 }
 
 @inline
@@ -506,6 +507,7 @@ priv fn call_x(d: dom.Document, e: XPathExpression, i: u32, c: XContext, depth: 
 
 // The objects
 
+@derive(Copy)
 pub struct XPathEvaluator {}
 pub struct XPathResult {
     kind: u16 = 0

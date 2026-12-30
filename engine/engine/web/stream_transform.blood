@@ -1,10 +1,12 @@
 namespace web
 
+@derive(Copy)
 pub struct TransformStream {
     pub readable: js.Value = js.UNDEFINED
     pub writable: js.Value = js.UNDEFINED
 }
 pub fn TransformStream.trace(t: TransformStream, mut m: Trace) { m.value(t.readable); m.value(t.writable) }
+@derive(Copy)
 pub struct TransformStreamDefaultController { pub stream: js.Value = js.UNDEFINED }
 pub fn TransformStreamDefaultController.trace(c: TransformStreamDefaultController, mut m: Trace) { m.value(c.stream) }
 pub fn TransformStream_readable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.transform_stream.at[this.ix].readable }
@@ -59,7 +61,7 @@ pub fn TransformStreamDefaultController_error(mut rt: js.Runtime, this: Handle, 
 }
 pub fn TransformStreamDefaultController_terminate(mut rt: js.Runtime, this: Handle) {
     let h = transform_reader(rt,this)
-    let _ = try read_close(mut rt,h)
+    finish_read(mut rt,h)
     let e = rt.type_error("TransformStream terminated")
     let w = transform_writer(rt,this)
     rt.host.slots.writable_stream.at[w.ix].terminated = true
@@ -180,21 +182,25 @@ priv fn codec_write(mut rt: js.Runtime, h: Handle, a: WriteAction, codec: u32) -
     js.UNDEFINED
 }
 
+@derive(Copy)
 pub struct TextEncoderStream { pub pair: TransformStream = TransformStream {} }
 pub fn TextEncoderStream.trace(s: TextEncoderStream, mut m: Trace) { s.pair.trace(mut m) }
 pub fn TextEncoderStream_readable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.text_encoder_stream.at[this.ix].pair.readable }
 pub fn TextEncoderStream_writable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.text_encoder_stream.at[this.ix].pair.writable }
 
+@derive(Copy)
 pub struct TextDecoderStream { pub pair: TransformStream = TransformStream {} }
 pub fn TextDecoderStream.trace(s: TextDecoderStream, mut m: Trace) { s.pair.trace(mut m) }
 pub fn TextDecoderStream_readable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.text_decoder_stream.at[this.ix].pair.readable }
 pub fn TextDecoderStream_writable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.text_decoder_stream.at[this.ix].pair.writable }
 
+@derive(Copy)
 pub struct CompressionStream { pub pair: TransformStream = TransformStream {} }
 pub fn CompressionStream.trace(s: CompressionStream, mut m: Trace) { s.pair.trace(mut m) }
 pub fn CompressionStream_readable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.compression_stream.at[this.ix].pair.readable }
 pub fn CompressionStream_writable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.compression_stream.at[this.ix].pair.writable }
 
+@derive(Copy)
 pub struct DecompressionStream { pub pair: TransformStream = TransformStream {} }
 pub fn DecompressionStream.trace(s: DecompressionStream, mut m: Trace) { s.pair.trace(mut m) }
 pub fn DecompressionStream_readable(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.decompression_stream.at[this.ix].pair.readable }
@@ -242,7 +248,7 @@ priv fn finish_settle(mut rt: js.Runtime, w: Handle, cb: js.Value, value: js.Val
     } else {
         if mode == 1 { write_fail(mut rt,w,reason) }
         if mode == 2 { read_fail(mut rt,r,reason) }
-        if mode == 3 && !rt.host.slots.readable_stream.at[r.ix].ended { let _ = try read_close(mut rt,r) }
+        if mode == 3 && !rt.host.slots.readable_stream.at[r.ix].ended { finish_read(mut rt,r) }
         rt.resolve(p,js.UNDEFINED)
     }
 }

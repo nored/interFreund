@@ -1,7 +1,7 @@
 /// `DOMMatrix`: a 4x4 matrix in column order, `m[4 * (column - 1) + row - 1]`.
 namespace web
 
-@derive(Copy)
+
 pub struct DOMMatrixReadOnly {
     pub m: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
     pub flat: bool = true
@@ -222,7 +222,7 @@ priv fn deep(m: DOMMatrixReadOnly) -> DOMMatrixReadOnly { DOMMatrixReadOnly { m:
 
 priv fn mat(rt: js.Runtime, h: Handle) -> DOMMatrixReadOnly { rt.host.slots.dom_matrix_read_only.at[h.ix] }
 priv fn new_mat(mut rt: js.Runtime, m: DOMMatrixReadOnly) -> Handle {
-    let h = add_dom_matrix_read_only(mut rt, m)
+    let h = add_dom_matrix_read_only(mut rt, m.clone())
     rt.host.slots.dom_matrix_read_only.cls[h.ix] = CLS_DOM_MATRIX
     h
 }
@@ -414,7 +414,7 @@ pub fn DOMMatrixReadOnly_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
 /// Either a new matrix (`self` false) or the receiver, changed.
 priv fn put_mat(mut rt: js.Runtime, this: Handle, m: DOMMatrixReadOnly, self_too: bool) -> Handle {
     if !self_too { return new_mat(mut rt, m) }
-    rt.host.slots.dom_matrix_read_only.at[this.ix] = m
+    rt.host.slots.dom_matrix_read_only.at[this.ix] = m.clone()
     this
 }
 priv fn scaled(m: DOMMatrixReadOnly, x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64) -> DOMMatrixReadOnly {

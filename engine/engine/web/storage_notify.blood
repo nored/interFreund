@@ -67,30 +67,52 @@ priv fn storage_file(session: str, origin: str) -> str {
     let hash = std.crypto.sha256(encoded)
     "storage-${std.enc.hex_str(hash)}.json"
 }
-priv fn storage_load(mut h: Host, name: str) -> StorageData {
-    if name.is_empty() || h.io.waker.is_none() { return StorageData {} }
+priv fn storage_load(mut h: Host, name: str) -> Option<StorageData> {
+    let bytes = profile_read(mut h, name)?
+    if bytes.is_empty() { return .Some(StorageData {}) }
+    storage_decode(bytes)
+}
+
+priv fn profile_read(mut h: Host, name: str) -> Option<Vec<u8>> {
+    if name.is_empty() { return .Some([]) }
+    if h.io.waker.is_none() { return .None }
     let id = h.io.local_id()
     h.io.send(.LoadCache { id, name: base.own(name) })
-    let stop = std.num.min(h.deadline, now() + 2000000000)
+    profile_reply(mut h, id, 500_000_000)
+}
+
+priv fn profile_write(mut h: Host, name: str, move bytes: Vec<u8>, move obsolete: Vec<str>) -> bool {
+    let id = h.io.local_id()
+    if !h.io.send_profile(id,name,move bytes,move obsolete) { return false }
+    !(profile_reply(mut h, id) ?? []).is_empty()
+}
+
+priv fn profile_reply(mut h: Host, id: net.ReqId, timeout:u64 = 2_000_000_000) -> Option<Vec<u8>> {
+    let stop = now() + timeout
     loop {
-        let .Some(e) = h.io.next_until(stop) else { return StorageData {} }
-        if event_id(e) != id.raw { h.backlog.push(move e); continue }
-        if e is .Done { bytes, .. } { return storage_decode(bytes) }
-        return StorageData {}
+        let .Some(e) = h.io.next_until(stop) else { return .None }
+        if event_id(e) != id.raw {
+            if !storage_reply(mut h,e) { h.backlog.push(move e) }
+            continue
+        }
+        match move e {
+            .Done { bytes, .. } => return .Some(move bytes)
+            _ => return .None
+        }
     }
 }
 
-priv fn storage_decode(bytes: [u8]) -> StorageData {
-    if bytes.len() > 32000000 { return StorageData {} }
-    let words = std.json.decode_bytes<Vec<str>>(bytes) catch { std.json.Bad { .. } => return StorageData {} }
-    if words.len() % 2 != 0 { return StorageData {} }
+priv fn storage_decode(bytes: [u8]) -> Option<StorageData> {
+    if bytes.len() > 32000000 { return .None }
+    let words = std.json.decode_bytes<Vec<str>>(bytes) catch { std.json.Bad { .. } => return .None }
+    if words.len() % 2 != 0 { return .None }
     let data = StorageData {}
     for i in 0..(words.len()/2) {
         data.bytes += storage_size(words[2*i]) + storage_size(words[2*i+1])
-        if data.bytes > STORAGE_BYTES || data.items.contains(words[2*i]) { return StorageData {} }
+        if data.bytes > STORAGE_BYTES || data.items.contains(words[2*i]) { return .None }
         data.items.insert(words[2*i].clone(), words[2*i+1].clone())
     }
-    data
+    .Some(move data)
 }
 
 priv fn storage_encode(data: StorageData) -> Vec<u8> {
@@ -98,11 +120,94 @@ priv fn storage_encode(data: StorageData) -> Vec<u8> {
     data.items.for_each { k, v => words.push(k.clone()); words.push(v.clone()) }
     std.bytes.of_str(std.json.encode(words))
 }
-priv fn storage_flush(h: Host) {
-    if h.platform.session_name.is_empty() || h.io.waker.is_none() { return }
-    for area in h.platform.areas {
-        if area.dirty && !area.file.is_empty() {
-            h.io.send(.SaveCache { name: area.file.clone(), bytes: storage_encode(area.data) })
+priv fn storage_reply(mut h:Host, e:net.Event) -> bool {
+    if h.services.pending == 0 || event_id(e) != h.services.pending { return false }
+    let ok = if e is .Done { bytes, .. } { !bytes.is_empty() } else { false }
+    storage_ack(mut h,ok)
+    true
+}
+
+priv fn storage_ack(mut h:Host, ok:bool) {
+    let id = h.services.pending
+    h.services.pending = 0
+    if !ok { h.services.write_failed = true }
+    defer { finish_site_writes(mut h,ok) }
+    let area = h.services.pending_area
+    h.services.pending_area = NO_SLOT
+    if area != NO_SLOT {
+        if !ok { h.platform.areas[area].dirty = true }
+        return
+    }
+    let i = h.services.pending_site
+    if h.services.pending_hash.is_empty() {
+        if ok { h.services.sites[i].bodies.truncate(h.services.published) }
+        else { h.services.sites[i].dirty = true }
+        return
+    }
+    let hash = std.mem.take(mut h.services.pending_hash)
+    // Track even a body whose entry vanished while the write was in flight.
+    // The next successful index commit will remove it if no cache uses it.
+    if !ok { return }
+    if !h.services.sites[i].bodies.contains(hash) { h.services.sites[i].bodies.push(hash.clone()) }
+    for c in mut h.services.caches {
+        for e in mut c.entries {
+            if e.pending != id { continue }
+            e.pending = 0
+            e.size = e.response.bytes.len()
+            e.hash = move hash
+            e.response.bytes = []
+            return
         }
+    }
+}
+
+/// Queue one durable write. A subsequent mutation sets dirty again while
+/// the I/O thread owns the previous snapshot. Rotate among busy origins.
+pub fn Host.persist_step(mut h:Host) -> bool {
+    if h.platform.session_name.is_empty() || h.io.waker.is_none() || h.services.pending != 0 { return true }
+    if h.services.write_failed { h.services.write_failed = false; return false }
+    let n = h.platform.areas.len()
+    let count = n + h.services.sites.len()
+    for offset in 0..count {
+        let i = (h.services.turn+offset) % count
+        if i >= n {
+            if !h.services.sites[i-n].loaded || !h.services.sites[i-n].dirty { continue }
+            let origin = h.services.sites[i-n].origin.clone()
+            h.services.turn = i+1
+            return flush_site(mut h,origin,i-n)
+        }
+        let a: view StorageArea = h.platform.areas[i]
+        if !a.dirty || a.file.is_empty() { continue }
+        let id = h.io.local_id()
+        if !h.io.send_profile(id,a.file,storage_encode(a.data),[]) { return false }
+        h.services.pending = id.raw
+        h.services.pending_area = i.to_u32()
+        h.platform.areas[i].dirty = false
+        h.services.turn = i+1
+        return true
+    }
+    true
+}
+
+/// Closing a page is a barrier. Normal paint and timer turns never wait
+/// for localStorage, worker scripts or Cache Storage writes.
+pub fn Host.flush_storage(mut h: Host) -> bool {
+    h.services.write_failed = false
+    let until = now() + 2_000_000_000
+    loop {
+        if !h.persist_step() { return false }
+        let id = h.services.pending
+        if id == 0 { return true }
+        let t = now()
+        if t >= until { return false }
+        for i in 0..h.backlog.len() {
+            if event_id(h.backlog[i]) != id { continue }
+            let e = h.backlog.remove(i) ?? return false
+            let _ = storage_reply(mut h,e)
+            break
+        }
+        if h.services.pending == 0 { continue }
+        let bytes = profile_reply(mut h,net.ReqId {raw:id},until-t) ?? return false
+        storage_ack(mut h,!bytes.is_empty())
     }
 }

@@ -72,7 +72,10 @@ priv fn switch_syntax(mut rt: js.Runtime, ix: u32) {
 /// Bound both comparisons and per-switch work. Equal lengths are only a
 /// filter: compare every field before discarding any array.
 priv fn park_new_syntax(mut store: FrameSyntax, ix: u32, heap:u32, mut units: Vec<js.Unit>) {
-    while store.heaps.len() <= ix { store.heaps.push(SyntaxLoans {}) }
+    if store.heaps.len() < (ix).to_u64() + 1 {
+        store.heaps.reserve((ix).to_u64() + 1 - store.heaps.len())
+        while store.heaps.len() <= ix { store.heaps.push(SyntaxLoans {}) }
+    }
     store.heaps[ix].heap = heap
     let start = store.heaps[ix].visited
     store.heaps[ix].visited = units.len()

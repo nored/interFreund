@@ -1,7 +1,9 @@
 /// Adapted from Blood pkg/tls/types.blood (MIT, © 2026 Anomaly). See LICENSE.
 namespace webcrypto
 
+@derive(Copy)
 pub enum Group { Secp256r1, Secp384r1 }
+@derive(Copy)
 pub enum ServerConfigError { UnsupportedKey }
 
 /// The SHA-2 a suite runs its transcript and key schedule on (RFC 8446 §B.4), and a signature
@@ -31,10 +33,13 @@ pub fn HashAlg.block_len(h: HashAlg) -> u64 {
 pub const HASH_MAX_LEN: u64 = 64
 
 
+@derive(Copy)
 pub struct BadKeyShare { pub group: Group }
 
+@derive(Copy)
 pub struct BadSignature {}
 
+@derive(Copy)
 pub struct BadDer { pub at: u64 }
 
 @derive(Eq, Show, Copy)

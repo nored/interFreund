@@ -36,10 +36,9 @@ pub fn Io.poll_roots(mut io: Io) needs { std.sys.Process, std.sys.Fs, std.sys.Tl
     while move (try pending.pop_linear()) is .Ok(check) {
         let g = check.group
         let gi = g.to_u64()
-        let active = false
-        for j in io.groups[gi].waiting {
-            if io.jobs[j.to_u64()].end_ns > io.now && io.jobs[j.to_u64()].idle_ns > io.now { active = true; break }
-        }
+        let active = for j in io.groups[gi].waiting {
+            if io.jobs[j.to_u64()].end_ns > io.now && io.jobs[j.to_u64()].idle_ns > io.now { break true }
+        } else { false }
         let refresh = false
         if active && io.now < check.until_ns {
             match try check.child.try_wait() {
@@ -54,10 +53,12 @@ pub fn Io.poll_roots(mut io: Io) needs { std.sys.Process, std.sys.Fs, std.sys.Tl
         }
         let RootCheck { child, .. } = move check
         if refresh {
-            let _ = try child.close_exit()
+            refresh = (try child.close_exit()).is_ok()
+        } else { child.abort() }
+        if refresh {
             let store = io.read_roots()
             io.roots[0].replace_roots(move store)
-        } else { child.abort() }
+        }
         io.groups[gi].root_pending = false
         io.touch(g)
     }

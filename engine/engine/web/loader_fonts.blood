@@ -402,8 +402,7 @@ priv fn font_deadline(mut h: Host, until: u64) -> u64 {
             looked = true
             while h.backlog.len() < 512 && move h.io.next(0) is .Some(ev) { h.backlog.push(move ev) }
         }
-        let here = false
-        for ev in h.backlog { if event_id(ev) == id { here = true; break } }
+        let here = for ev in h.backlog { if event_id(ev) == id { break true } } else { false }
         if here { continue }
         h.io.cancel(net.ReqId { raw: id })
         h.font.wants[i].request = 0

@@ -99,7 +99,7 @@ priv fn layers_in(h: Host, top: u32) -> Vec<(i32, u32)> {
     for x in out {
         let i = sorted.len()
         while i > 0 && sorted[i - 1].0 > x.0 { i -= 1 }
-        let _ = try sorted.insert(i, x)
+        if (try sorted.insert(i, x)).is_err() { return sorted }
     }
     sorted
 }
@@ -220,7 +220,7 @@ priv fn push_inline(h: Host, hit: Hit, from: u64, mut w: HitWalk) {
     for i in from..w.out.len() {
         let b = h.view.tree.boxes[w.out[i].box].parent
         while b != NO_BOX {
-            if b == hit.box { let _ = try w.out.insert(i, hit); return }
+            if b == hit.box && (try w.out.insert(i, hit)).is_ok() { return }
             b = h.view.tree.boxes[b].parent
         }
     }
@@ -668,6 +668,7 @@ pub fn Range_get_bounding_client_rect(mut rt: js.Runtime, this: Handle) -> Handl
 
 // -- Carets ----------------------------------------------------------------------------------------------------
 
+@derive(Copy)
 pub struct CaretPosition { pub node: base.NodeId = base.NO_NODE, pub at: u32 = 0 }
 /// The place in the text nearest to a point.
 priv fn caret_at(mut h: Host, x: f32, y: f32) -> Option<Bound> {

@@ -294,10 +294,9 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
         // Most ancestor probes see zero or one class. For these a direct
         // comparison is cheaper than probing the document's atom map.
         if el.classes.len() <= 4 || d.quirks is .Yes {
-            let found = false
-            for atom in el.classes {
-                if selector_name(d, d.atoms.text(atom), cl) { found = true; break }
-            }
+            let found = for atom in el.classes {
+                if selector_name(d, d.atoms.text(atom), cl) { break true }
+            } else { false }
             if !found { return false }
         } else {
             let .Some(atom) = d.atoms.find(cl) else { return false }
@@ -372,6 +371,7 @@ pub fn closest(doc: dom.Document, n: base.NodeId, list: SelectorList) -> base.No
     base.NO_NODE
 }
 /// What the element that a selector ends in must have, by number: looked at before anything is compared as text.
+@derive(Copy)
 priv struct Ending {
     ix:u64
     /// 0 anything, 1 this id, 2 this class, 3 an attribute of this name, 4 this tag name.

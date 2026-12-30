@@ -1,6 +1,7 @@
 namespace layout
 
 /// Balance up to six lines, or repair just the last four in pretty mode.
+@derive(Copy)
 priv struct Pretty { first:u32 = NONE, ends:[u32;5] = [NONE;5] }
 
 /// A short last word alone may justify reflow, not a short last line

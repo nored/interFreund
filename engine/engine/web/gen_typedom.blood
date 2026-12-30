@@ -518,7 +518,7 @@ pub fn call_typedom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_STYLE_PROPERTY_MAP_READ_ONLY, web.CLS_STYLE_PROPERTY_MAP_READ_ONLY_END)?
                 rt.ret = web.bind.uint(web.StylePropertyMapReadOnly_size(mut rt, this))
             }
-            250 => typedom_250(mut rt, a)?
+            250 => typedom_250(mut rt, a)
             251 => typedom_251(mut rt, a)?
             252 => typedom_252(mut rt, a)?
             253 => typedom_253(mut rt, a)?
@@ -2361,7 +2361,7 @@ priv fn typedom_247(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of StylePropertyMapReadOnly
 @inline(never)
-priv fn typedom_250(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn typedom_250(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.StylePropertyMapReadOnly_pair_at(mut rt, this, i)

@@ -221,6 +221,8 @@ pub enum Cmd {
     /// that can't be written is no error, and the file is replaced whole or not at all.
     LoadCache { id: ReqId, name: str }
     SaveCache { name: str, bytes: Vec<u8> }
+    /// Acknowledge an atomic profile write before the caller discards its copy.
+    StoreProfile { id: ReqId, name: str, bytes: Vec<u8>, obsolete: Vec<str> = [] }
     WsOpen { inspect: bool, id: ReqId, url: str, protocols: Vec<str>, origin: str }
     WsSend { id: ReqId, text: bool, bytes: Vec<u8> }
     WsClose { id: ReqId, code: u16, reason: str }
@@ -364,6 +366,7 @@ pub struct Config {
     pub cache_dir: str = ""
     /// Host paths captured before fork (the environment service is not shareable).
     pub profile_dir: str = ""
+    pub persist_cookies: bool = false
     pub font_dirs: Vec<str> = []
     pub home: str = ""
     pub data_home: str = ""
@@ -419,6 +422,13 @@ pub fn Handle.make(move tx: std.sync.Sink<Cmd>, move rx: std.sync.Channel<Event>
 pub fn Handle.send(h: Handle, move c: Cmd) {
     let _ = h.tx.send(move c)
     if h.waker is .Some(w) { w.wake() }
+}
+
+/// A full queue must leave the caller's profile dirty for a later retry.
+pub fn Handle.send_profile(h: Handle, id: ReqId, name: str, move bytes: Vec<u8>, move obsolete: Vec<str>) -> bool {
+    if h.tx.send(.StoreProfile { id, name:name.clone(), bytes:move bytes, obsolete:move obsolete }).is_err() { return false }
+    if h.waker is .Some(w) { w.wake() }
+    true
 }
 
 pub fn Handle.fresh_id(mut h: Handle) -> ReqId {

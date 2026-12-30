@@ -22,6 +22,7 @@ priv fn event_id(ev: net.Event) -> u64 {
 
 /// Handle one event. Events of loads that were given up are dropped.
 pub fn Host.on_event(mut h: Host, move ev: net.Event) {
+    if storage_reply(mut h,ev) { return }
     if ev is .EncodedSize { .. } | .WsHandshake { .. } { return }
     let id = event_id(ev)
     if id == net.WIRE.raw {

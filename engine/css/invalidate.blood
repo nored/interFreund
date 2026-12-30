@@ -703,7 +703,10 @@ pub fn Engine.explain(e:Engine, mut st:Styles) -> (str,[u64;5]) {
 @inline
 priv fn wanted(mut p:Plan, d:dom.Document, a:base.Atom) -> u8 {
     let i = a.ix.to_u64()
-    while p.known.len() <= i { p.known.push(0) }
+    if p.known.len() < i + 1 {
+        p.known.reserve(i + 1 - p.known.len())
+        while p.known.len() <= i { p.known.push(0) }
+    }
     if p.known[i] == 0 {
         let name = hash_lower(d.atoms.text(a))
         p.known[i] = 1 | (if p.only.contains(name) { 2 } else { 0 }) | (if p.inside.contains(name) { 4 } else { 0 })
@@ -983,8 +986,7 @@ priv fn subject_names(c:Compound, mut names:Vec<u32>) -> bool {
     }
     for t in c.tests {
         if !(t.k is kw.IS | kw.WHERE | kw.MATCHES | kw.WEBKIT_ANY) || t.sub.items.is_empty() { continue }
-        let all = true
-        for sub in t.sub.items { if !subject_names(sub.parts[sub.parts.len()-1],mut names) { all = false; break } }
+        let all = for sub in t.sub.items { if !subject_names(sub.parts[sub.parts.len()-1],mut names) { break false } } else { true }
         if all { return true }
     }
     false

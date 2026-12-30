@@ -1,7 +1,9 @@
 /// `Selection`: one per page, over one live range and a direction.
 namespace web
 
+@derive(Copy)
 pub struct SelectionState { range: Handle = NO_HANDLE, root: Option<js.Root> = .None, backwards: bool = false, directed: bool = false, queued: bool = false, moves: u64 = 0 }
+@derive(Copy)
 pub struct Selection {}
 
 pub fn Document_get_selection(mut rt: js.Runtime, this: base.NodeId) -> js.Value { if this == dom.PAGE { the_selection(mut rt) } else { js.NULL } }
@@ -91,7 +93,7 @@ pub fn Selection_empty(mut rt: js.Runtime, this: Handle) { Selection_remove_all_
 pub fn Selection_get_composed_ranges(mut rt: js.Runtime, this: Handle, options: GetComposedRangesOptions) -> Vec<Handle> {
     let h = selected(rt)
     if h.is_none() { return [] }
-    let r = range_at(rt, h).clone()
+    let r = range_at(rt, h)
     let made = add_abstract_range(mut rt, AbstractRange { start: r.start, end: r.end })
     rt.host.slots.abstract_range.cls[made.ix] = CLS_STATIC_RANGE
     [made]

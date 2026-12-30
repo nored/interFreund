@@ -63,7 +63,7 @@ priv struct Attribute {
     offset: u32 = 0
     divisor: u32 = 0
 }
-@derive(Copy)
+
 priv struct Vao {
     index: u32 = 0
     attrs: [Attribute;16] = [Attribute {};16]
@@ -78,7 +78,7 @@ priv struct Stencil {
     zfail: u32 = 7680
     pass_op: u32 = 7680
 }
-@derive(Copy)
+
 priv struct State {
     until: u64 = 0
     front: Stencil = Stencil {}
@@ -212,8 +212,8 @@ priv fn clear(mut t: Target, s: State, mask: u32) {
             let at = y*t.w+x
             if depth { t.depth[at] = far }
             if stencil {
-                let mask = s.front.write.to_u8()
-                t.stencil[at] = (s.clear_s.to_u8() & mask) | (t.stencil[at] & ~mask)
+                let write_mask = s.front.write.to_u8()
+                t.stencil[at] = (s.clear_s.to_u8() & write_mask) | (t.stencil[at] & ~write_mask)
             }
             if color {
                 for j in 0u32..channels { if s.rgba[j] { t.color[at*4+j] = rgba[j] } }

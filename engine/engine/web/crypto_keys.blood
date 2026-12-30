@@ -53,7 +53,7 @@ priv fn make_asymmetric(mut rt: js.Runtime, name: str, hash: str, move material:
     let slot = add_crypto_key(mut rt, move k)
     if prepared {
         rt.host.platform.realm.rsa_slots.retain { i => i != slot.ix }
-        if rt.host.platform.realm.rsa_slots.len() >= 32 { let _ = try rt.host.platform.realm.rsa_slots.remove(0) }
+        if rt.host.platform.realm.rsa_slots.len() >= 32 { let _ = rt.host.platform.realm.rsa_slots.try_remove(0) }
         rt.host.platform.realm.rsa_slots.push(slot.ix)
     }
     wrap_crypto_key(mut rt, slot)

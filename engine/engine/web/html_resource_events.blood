@@ -6,6 +6,7 @@ namespace web
 priv const ABANDONED: u32 = 0xFFFF_FFFE
 
 /// `image` is `NO_SLOT` while the image has none: before `decide_images`, or as long as a lazy one is out of sight.
+@derive(Copy)
 pub struct DecodeWait { pub doc: u32, pub owner: base.NodeId, pub image: u32, pub root: js.Root }
 priv fn decoded_image(h: Host, ix: u32) -> bool {
     if ix >= h.images.len() || !(h.images[ix].state is .Done) { return false }

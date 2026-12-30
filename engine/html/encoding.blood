@@ -137,7 +137,7 @@ pub fn Decoder.push(mut d: Decoder, b: [u8], last: bool, mut out: str) {
 }
 
 /// `b` is all ASCII, so it is valid text.
-priv fn push_ascii(mut out: str, b: [u8]) { let _ = try out.push_utf8(b) }
+priv fn push_ascii(mut out: str, b: [u8]) { if (try out.push_utf8(b)).is_err() { out.push("�") } }
 
 /// The length of the character that starts with `c`, 0 when none does.
 @inline

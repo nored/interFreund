@@ -17,7 +17,11 @@ priv struct Metadata {
     disk: bool
 }
 priv struct CacheKeep { meta: Metadata, bytes: Vec<u8> = [] }
+priv struct DiskResponse { path: str, size: u64, time: i64 }
 pub struct Cache {
+    disk: Vec<DiskResponse> = []
+    disk_bytes: u64 = 0
+    disk_limit: u64 = 33554432
     limit: u64
     dir: str
     entries: Vec<CacheKeep> = []
@@ -25,6 +29,71 @@ pub struct Cache {
 }
 
 pub fn Cache.new(n: u64, dir: str) -> Cache { Cache { limit: n, dir: net.own(dir) } }
+
+/// Only manage files created by cache_path. Site profiles have independent
+/// retention rules. Rebuild the oldest-first list once on startup.
+priv fn disk_response(name: str) -> bool {
+    if name.len() != 73 || !name.ends_with(".response") { return false }
+    for i in 0..64 {
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn Cache.open(n: u64, dir: str) -> Cache needs { std.sys.Fs } {
+    let c = Cache.new(n, dir)
+    if dir.is_empty() { return move c }
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() { c.dir = ""; return move c }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { c.dir = ""; return move c } }
+    for file in entries {
+        if !disk_response(file.name) { continue }
+        let path = std.path.join(dir,file.name)
+        let st = std.sys.Fs.stat(path) ?? continue
+        if !(st.kind is .File) { continue }
+        c.disk.push(DiskResponse { path:move path, size:st.len, time:st.modified.ns })
+        c.disk_bytes += st.len
+    }
+    c.disk.sort_by({ a,b => a.time.cmp(b.time) })
+    let _ = c.make_room("",0,0)
+    move c
+}
+
+priv fn Cache.forget_file(mut c: Cache, path: str) {
+    for i in 0..c.disk.len() {
+        if c.disk[i].path != path { continue }
+        let old = c.disk.remove(i) ?? return
+        c.disk_bytes -= old.size
+        return
+    }
+}
+
+pub fn Cache.make_room(mut c: Cache, path: str, size: u64, extra: u64) -> bool needs { std.sys.Fs } {
+    if size > c.disk_limit { return false }
+    let count = extra
+    let replaced = 0u64
+    for f in c.disk {
+        if f.path == path { replaced = f.size; count = 0; break }
+    }
+    while c.disk_bytes - replaced > c.disk_limit - size || c.disk.len() + count > 1024 {
+        let i = if c.disk[0].path == path { 1u64 } else { 0u64 }
+        std.sys.Fs.remove(c.disk[i].path) catch { std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { return false }
+        } }
+        let old = c.disk.remove(i) ?? return false
+        c.disk_bytes -= old.size
+    }
+    true
+}
+
+priv fn Cache.store_disk(mut c: Cache, url: str, data: [u8]) needs { std.sys.Fs } {
+    let path = cache_path(c.dir,url)
+    if !c.make_room(path,data.len(),1) { return }
+    if (try std.sys.Fs.write_atomic(path,data)).is_err() { return }
+    c.forget_file(path)
+    c.disk.push(DiskResponse { path:move path, size:data.len(), time:0 })
+    c.disk_bytes += data.len()
+}
 
 /// A malformed or repeated freshness directive is not a freshness grant.
 priv fn cache_seconds(cc: str, key: str) -> Option<i64> {
@@ -136,7 +205,7 @@ priv fn charge(k: CacheKeep) -> u64 {
 
 priv fn Cache.evict(mut cache: Cache, i: u64) {
     cache.used -= charge(cache.entries[i])
-    let _ = try cache.entries.remove(i)
+    let _ = cache.entries.try_remove(i)
 }
 
 priv fn Cache.save(mut cache: Cache, move k: CacheKeep, write: bool) needs { std.sys.Fs } {
@@ -146,8 +215,7 @@ priv fn Cache.save(mut cache: Cache, move k: CacheKeep, write: bool) needs { std
         let data = std.bytes.of_str(std.json.encode(k.meta))
         data.push_byte('\n')
         data.push_bytes(k.bytes)
-        let _ = try std.sys.Fs.make_dir_all(cache.dir)
-        let _ = try std.sys.Fs.write_atomic(cache_path(cache.dir, k.meta.url), data)
+        cache.store_disk(k.meta.url, data)
     }
     let i = cache.entries.len()
     while i > 0 {
@@ -262,9 +330,11 @@ pub fn Io.cache_try(mut io: Io, j: u32) -> bool needs { std.sys.Fs, std.sys.Net,
 
 priv fn Io.cache_answer(mut io: Io, j: u32, move k: CacheKeep, write: bool) needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let ji = j.to_u64()
-    if io.jobs[ji].cors && cors_refusal(k.meta.headers, io.job_origin(ji), io.jobs[ji].req.credentials) is .Some(why) {
-        io.job_fail(j, .Cors, why)
-        return
+    if io.jobs[ji].cors {
+        if cors_refusal(k.meta.headers, io.job_origin(ji), io.jobs[ji].req.credentials) is .Some(why) {
+            io.job_fail(j, .Cors, why)
+            return
+        }
     }
     io.jobs[ji].hollow = false
     if !io.check_opaque(j,k.meta.status,k.meta.headers) {
@@ -334,7 +404,10 @@ pub fn Io.cache_revalidated(mut io: Io, j: u32, headers: Vec<Header>) needs { st
 priv fn Cache.invalidate(mut cache: Cache, url: str) needs { std.sys.Fs } {
     let i = cache.entries.len()
     while i > 0 { i -= 1; if search_match(cache.entries[i].meta.url,url,cache.entries[i].meta.headers) { cache.evict(i) } }
-    if !cache.dir.is_empty() { let _ = try std.sys.Fs.remove(cache_path(cache.dir, url)) }
+    if !cache.dir.is_empty() {
+        let path = cache_path(cache.dir,url)
+        if (try std.sys.Fs.remove(path)).is_ok() { cache.forget_file(path) }
+    }
 }
 
 pub fn Io.cache_begin(mut io: Io, ji: u64, status: u16, reason: str, headers: Vec<Header>) needs { std.sys.Fs } {
@@ -409,4 +482,24 @@ priv fn fetch_cache_mode(r: Request) -> CacheMode {
         }
     }
     r.cache
+}
+
+test "disk response eviction counts replacements and leaves unrelated files intact" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("http")?
+        defer dir.close_quiet()
+        let keep = std.path.join(dir.path(),"other.response")
+        std.sys.Fs.write_atomic(keep,b"keep")?
+        let c = Cache.open(128,dir.path())
+        c.disk_limit = 6
+        c.store_disk("a",b"1234")
+        c.store_disk("b",b"56")
+        c.store_disk("a",b"abcd")
+        assert c.disk.len() == 2 && c.disk_bytes == 6
+        c.store_disk("c",b"78")
+        assert (try std.sys.Fs.stat(cache_path(dir.path(),"b"))).is_err()
+        let reopened = Cache.open(128,dir.path())
+        assert reopened.disk.len() == 2 && reopened.disk_bytes == 6
+        assert std.sys.Fs.read_text(keep)? == "keep"
+    }
 }

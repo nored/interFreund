@@ -90,7 +90,7 @@ pub fn Runtime.mark_promise_handled(mut rt: Runtime, p: Value) {
     if state == 2 && rt.hidden(p, 4) != TRUE {
         if rt.hidden(p, 4) == FALSE && !web.muted_script(rt) { web.handled_rejection(mut rt, p) }
         for i in 0..rt.unhandled.len() {
-            if rt.unhandled[i] == p { let _ = try rt.unhandled.remove(i); break }
+            if rt.unhandled[i] == p { let _ = rt.unhandled.try_remove(i); break }
         }
     }
     rt.set_hidden(p, 4, TRUE)
@@ -424,7 +424,7 @@ priv fn combine(mut rt: Runtime, ctor: Value, id: u32, cap: Value, src: Value) f
         while rt.step(it)? is .Some(x) {
             let index = rt.array_len(values.ix())
             combine_one(mut rt, shared, resolve, ctor, x, Key.index(index)) catch {
-                Throw { v } => { let _ = try rt.close_iter(it); fail Throw { v } }
+                Throw { v } => { rt.close_after_throw(it); fail Throw { v } }
             }
         }
     }

@@ -138,7 +138,7 @@ priv fn whole_cycles(f: f32, len: f32) -> f32 {
 
 /// `x`, `y`: where the bitmap's corner is on the canvas.
 fn fill_noise(mut b: Bitmap, n: Noise, x: i32, y: i32) {
-    for i in 0..b.px.len() { b.px[i] = 0 }
+    for pixel in mut b.px { pixel = 0 }
     if n.octaves == 0 && !n.fractal || n.within.is_empty() || !finite2(n.fx, n.fy) { return }
     let g = grain(n.seed)
     let fx = n.fx

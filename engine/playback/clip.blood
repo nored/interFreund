@@ -63,6 +63,7 @@ priv fn wave(b: [u8], end: u64) -> Option<Clip> {
     .Some(move c)
 }
 
+@derive(Copy)
 priv struct Streams { video: u8 = 0, audio: u8 = 0 }
 
 /// One Motion JPEG stream and optional PCM, in either stream order.

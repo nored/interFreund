@@ -1,4 +1,4 @@
 Package {
     name: "playback"
-    deps: [Dep { name: "image", source: .Blood }]
+    deps: [Dep { name: "image" }]
 }

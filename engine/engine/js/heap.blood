@@ -122,7 +122,7 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
         let len = (run >> 32).to_u32()
         if len >= words {
             let at = run.to_u32()
-            let _ = try rt.runs.swap_remove(i)
+            if (try rt.runs.swap_remove(i)).is_err() { continue }
             hand_out(mut rt, at, at + len)
             if words >= 1024 {
                 rt.retire(at + words, at + len)
@@ -657,8 +657,8 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.bump_end = 0
     rt.marks.clear()
     rt.weak.clear()
-    for i in 0..rt.shapes.len() { rt.shapes[i].marked = false }
-    for i in 0..rt.tables.len() { rt.tables[i].marked = false }
+    for shape in mut rt.shapes { shape.marked = false }
+    for table in mut rt.tables { table.marked = false }
     mark_roots(mut rt)
     drain_marks(mut rt)
     if partial { mark_older(mut rt) }
@@ -722,7 +722,7 @@ priv fn mark_roots(mut rt: Runtime) {
 }
 
 priv fn sweep(mut rt: Runtime) {
-    for i in 0..rt.free_lists.len() { rt.free_lists[i] = 0 }
+    for list in mut rt.free_lists { list = 0 }
     rt.runs.clear()
     rt.live_chars.clear()
     rt.live_wide.clear()

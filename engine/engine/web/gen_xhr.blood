@@ -104,7 +104,7 @@ pub fn call_xhr(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             57 => xhr_57(mut rt, a)?
             58 => xhr_58(mut rt, a)?
             59 => xhr_59(mut rt, a)?
-            60 => xhr_60(mut rt, a)?
+            60 => xhr_60(mut rt, a)
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -364,7 +364,7 @@ priv fn xhr_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of FormData
 @inline(never)
-priv fn xhr_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn xhr_60(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.FormData_pair_at(rt, this, i)

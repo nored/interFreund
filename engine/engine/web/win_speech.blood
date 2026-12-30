@@ -1,6 +1,7 @@
 /// Speech synthesis on a host without voices: the objects are there, as pages expect, and every utterance fails.
 namespace web
 
+@derive(Copy)
 pub struct SpeechSynthesis {}
 
 pub struct SpeechSynthesisUtterance {
@@ -30,9 +31,8 @@ pub fn SpeechSynthesis_speak(mut rt: js.Runtime, utterance: Handle) {
 }
 
 pub fn SpeechSynthesis_cancel(mut rt: js.Runtime) {
-    while !rt.host.platform.realm.speech.is_empty() {
-        let r = rt.host.platform.realm.speech[0]
-        let _ = try rt.host.platform.realm.speech.remove(0)
+    let queued = std.mem.replace(mut rt.host.platform.realm.speech, [])
+    for r in queued {
         let v = rt.rooted(r)
         rt.unroot(r)
         win_job(mut rt, 13, [v], 0)
@@ -40,13 +40,13 @@ pub fn SpeechSynthesis_cancel(mut rt: js.Runtime) {
 }
 
 /// The turn of an utterance came: there's nothing to say it with. After a cancel it was interrupted instead.
-priv fn speech_failed(mut rt: js.Runtime, utterance: js.Value, cancelled: bool) fails { js.Throw } {
+priv fn speech_failed(mut rt: js.Runtime, utterance: js.Value, cancelled: bool) {
     if !cancelled {
         let at: Option<u64> = .None
         for i in 0..rt.host.platform.realm.speech.len() { if rt.rooted(rt.host.platform.realm.speech[i]) == utterance { at = .Some(i); break } }
         let .Some(i) = at else { return }
         let r = rt.host.platform.realm.speech[i]
-        let _ = try rt.host.platform.realm.speech.remove(i)
+        let _ = rt.host.platform.realm.speech.try_remove(i)
         rt.unroot(r)
     }
     let init = SpeechSynthesisErrorEventInit { base: SpeechSynthesisEventInit { utterance }, error: if cancelled { "canceled" } else { "synthesis-failed" } }

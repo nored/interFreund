@@ -40,9 +40,15 @@ priv fn remember(mut rt: js.Runtime, n: base.NodeId, kind: str, move before: Sna
     } else { h.done.push(EditStep { node: n, kind: base.own(kind), before, after }) }
     let size: u64 = 0
     for s in h.done { size += s.before.text.len() + s.after.text.len() }
-    while h.done.len() > 1 && (h.done.len() > MAX_EDITS || size > MAX_EDIT_BYTES) {
-        let old = h.done.remove(0) catch { NotFound {} => break }
-        size -= old.before.text.len() + old.after.text.len()
+    let drop_count: u64 = 0
+    while h.done.len() - drop_count > 1 && (h.done.len() - drop_count > MAX_EDITS || size > MAX_EDIT_BYTES) {
+        size -= h.done[drop_count].before.text.len() + h.done[drop_count].after.text.len()
+        drop_count += 1
+    }
+    if drop_count > 0 {
+        let keep = h.done.len() - drop_count
+        for i in 0..keep { h.done.swap(i, i + drop_count) }
+        h.done.truncate(keep)
     }
     rt.host.events.edits = h
 }
@@ -63,11 +69,19 @@ priv fn travel_edit(mut rt: js.Runtime, back: bool) -> bool {
     let to = if back { step.before.clone() } else { step.after.clone() }
     if is_field(rt.host.doc, n) {
         if html_tag(rt.host.doc, n) == "textarea" { HTMLTextAreaElement_set_value(mut rt, n, to.text) }
-        else { HTMLInputElement_set_value(mut rt, n, to.text) catch { js.Throw { .. } => {} } }
+        else { HTMLInputElement_set_value(mut rt, n, to.text) catch { js.Throw { .. } => {
+            if back { h.done.push(step) } else { h.undone.push(step) }
+            rt.host.events.edits = h
+            return false
+        } } }
         edit_set(mut rt.host, n, to.from, to.to)
         rt.host.events.input.edited = n
     } else {
-        set_inner_html(mut rt, n, to.text, false) catch { js.Throw { .. } => {} }
+        set_inner_html(mut rt, n, to.text, false) catch { js.Throw { .. } => {
+            if back { h.done.push(step) } else { h.undone.push(step) }
+            rt.host.events.edits = h
+            return false
+        } }
         let c = caret_spots(mut rt.host, n)
         select_between(mut rt, caret_place(c, std.num.min(to.from.to_u64(), c.list.len())), caret_place(c, std.num.min(to.to.to_u64(), c.list.len())))
     }
@@ -108,7 +122,7 @@ priv fn clip_event(mut rt: js.Runtime, name: str, text: str) -> (Handle, bool) {
     let v = wrap_data_transfer(mut rt, store)
     let keep = rt.root(v)
     defer { rt.unroot(keep) }
-    if text != "" { DataTransfer_set_data(mut rt, store, "text/plain", text) catch { js.Throw { .. } => {} } }
+    if text != "" { DataTransfer_set_data(mut rt, store, "text/plain", text) catch { js.Throw { .. } => return (store,false) } }
     let items = DataTransfer_items(rt, store)
     if name == "paste" { rt.host.slots.data_transfer_item_list.at[items.ix].writable = false }
     let h = ClipboardEvent_new(mut rt, name, ClipboardEventInit { base: EventInit { bubbles: true, cancelable: true, composed: true }, clipboard_data: store })

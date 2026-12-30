@@ -303,7 +303,7 @@ priv fn push9(mut s: str, x: u32) {
         b[i] = 48 + (v % 10).to_u8()
         v /= 10
     }
-    s.push(std.text.from_utf8_slice(b) catch { std.Malformed { .. } => "" })
+    s.push(std.text.from_utf8_lossy(b))
 }
 
 /// Keeps `keep` digits (it may be 0 or less) and rounds on the next one, ties away from zero.

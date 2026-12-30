@@ -123,7 +123,7 @@ priv fn publish_entry(mut rt: js.Runtime, h: Handle) {
     let time = PerformanceEntry_start_time(rt, h)
     let i = rt.host.platform.realm.timeline.len()
     while i > 0 && PerformanceEntry_start_time(rt, rt.host.platform.realm.timeline[i-1].0) > time { i -= 1 }
-    let _ = try rt.host.platform.realm.timeline.insert(i, (h, root))
+    if (try rt.host.platform.realm.timeline.insert(i, (h, root))).is_err() { return }
     let kind = PerformanceEntry_entry_type(rt, h)
     for j in 0..rt.host.slots.performance_observer.at.len() {
         if rt.host.slots.performance_observer.at[j].kinds.contains(kind) && !(kind == "event" && rt.host.slots.performance_entry.at[h.ix].duration < rt.host.slots.performance_observer.at[j].least) {

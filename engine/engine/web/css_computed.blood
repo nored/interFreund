@@ -88,16 +88,16 @@ pub fn pseudo_box(h: Host, n: base.NodeId, pseudo: css.Pseudo) -> u32 {
     layout.NONE
 }
 
-priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, id: u32, p: u16) -> Option<str> {
-    let z = h.view.styles.texts[h.view.styles.pool[id].text].zoom
+priv fn used_value(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, style_id: u32, p: u16) -> Option<str> {
+    let z = h.view.styles.texts[h.view.styles.pool[style_id].text].zoom
     // Lengths that depend on nothing need no layout.
     if p >= css.prop.PADDING_TOP && p <= css.prop.PADDING_LEFT {
-        if h.view.styles.pool[id].padding[p - css.prop.PADDING_TOP] is .Px(x) { return .Some(px(x/z)) }
+        if h.view.styles.pool[style_id].padding[p - css.prop.PADDING_TOP] is .Px(x) { return .Some(px(x/z)) }
     }
     if p >= css.prop.MARGIN_TOP && p <= css.prop.MARGIN_LEFT {
-        if h.view.styles.pool[id].margin[p - css.prop.MARGIN_TOP] is .Len(.Px(x)) { return .Some(px(x/z)) }
+        if h.view.styles.pool[style_id].margin[p - css.prop.MARGIN_TOP] is .Len(.Px(x)) { return .Some(px(x/z)) }
     }
-    if p == css.prop.TRANSFORM && css.separate_transforms(h.view.styles, id) == h.view.styles.pool[id].transform.len() { return .Some("none") }
+    if p == css.prop.TRANSFORM && css.separate_transforms(h.view.styles, style_id) == h.view.styles.pool[style_id].transform.len() { return .Some("none") }
     h.layout_for("computed")
     // Sizes of containers may have made other styles.
     let id = pseudo_id(mut h, n, pseudo)

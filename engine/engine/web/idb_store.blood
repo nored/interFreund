@@ -172,7 +172,7 @@ priv fn apply_put(mut rt:js.Runtime, db:u32, store:u32, data:js.Value, key:js.Va
     if !exists && n >= 65536 { fail win_error(mut rt, "QuotaExceededError", "Store full") }
     let row = IdbRow { key: stored_key, bytes: move bytes, value: data }
     if exists { rt.host.slots.idb_database.at[db].stores[store].rows[pos] = move row }
-    else { let _ = try rt.host.slots.idb_database.at[db].stores[store].rows.insert(pos, move row) }
+    else { if (try rt.host.slots.idb_database.at[db].stores[store].rows.insert(pos, move row)).is_err() { fail rt.range_error("Invalid record position") } }
     if auto && x.is_number() && x.as_num() >= next.to_f64() {
         rt.host.slots.idb_database.at[db].stores[store].next = std.num.min(x.as_num().to_u64(), 9007199254740992) + 1
     }

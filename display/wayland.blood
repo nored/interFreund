@@ -126,10 +126,10 @@ priv fn setup(mut s: Screen) -> bool needs { Linux } {
     true
 }
 
-priv fn show(mut s: Screen, live: bool) -> bool needs { Linux } {
+priv fn show(mut s: Screen) -> bool needs { Linux } {
     let slot = 1 - s.current
     if s.busy[slot] { return false }
-    if live && !s.requested {
+    if !s.requested {
         if !request(s.fd, 7, 3, [13]) { return false }
         s.requested = true
     }

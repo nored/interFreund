@@ -75,9 +75,17 @@ priv fn eligible(h: web.Host, size: u64) -> bool {
     h.script_cache.enabled && h.o.scripts && size >= 4096 && size <= 2 * 1024 * 1024
 }
 
+@derive(Copy)
+pub struct ScriptOptions {
+    pub external: bool
+    pub module: bool
+}
+
 /// The module loader needs the tree before a realm exists. Always resolve
 /// requests from scratch against this document's base URL and import map.
-pub fn parse_web(mut h: web.Host, source: str, external: bool, module: bool) -> js.ast.Program fails { js.ast.SyntaxError } {
+pub fn parse_web(mut h: web.Host, source: str, options: ScriptOptions) -> js.ast.Program fails { js.ast.SyntaxError } {
+    let external = options.external
+    let module = options.module
     let started = if h.o.timings { std.perf.now_ns() } else { 0 }
     if external && eligible(h, source.len()) && matching_tree(h.script_cache, source, module) is .Some(i) {
         if move (try take_tree(mut h.script_cache, i)) is .Ok(cached) {

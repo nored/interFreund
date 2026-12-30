@@ -146,8 +146,8 @@ priv fn after_url(s: str, current: base.Color, dark: bool) -> base.Color {
 
 /// `n`, or no node when neither it nor what holds it is rendered. As in Chrome, a clip path, mask, filter, gradient or pattern under
 /// `display: none` doesn't exist: pages hide the SVG that defines them, and expect what refers to it to stay whole.
-priv fn if_rendered(d: dom.Document, st: Option<view css.Styles>, n: base.NodeId) -> base.NodeId {
-    let .Some(st) = st else { return n }
+priv fn if_rendered(d: dom.Document, style: Option<view css.Styles>, n: base.NodeId) -> base.NodeId {
+    let .Some(st) = style else { return n }
     let at = n
     while at.is_some() {
         if d.at(at).kind is .Element && at.ix.to_u64() < st.of_node.len() {
@@ -247,7 +247,7 @@ priv struct Svg {
     caller: Option<view Svg> = .None
 }
 
-@derive(Copy)
+
 priv struct Pen {
     size: base.Size
     current: base.Color = base.BLACK
@@ -309,8 +309,8 @@ priv fn paint_vector(mut p: Painter, mut db: fonts.FontDb, images: Images, ix: u
 }
 
 /// The picture starts on a whole pixel and keeps its fractional size. Otherwise icons blur.
-priv fn paint_inline_svg(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, area: base.Rect) {
-    let area = rect(std.f32.floor(area.x*v.scale+0.5)/v.scale,std.f32.floor(area.y*v.scale+0.5)/v.scale,area.w,area.h)
+priv fn paint_inline_svg(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, bounds: base.Rect) {
+    let area = rect(std.f32.floor(bounds.x*v.scale+0.5)/v.scale,std.f32.floor(bounds.y*v.scale+0.5)/v.scale,bounds.w,bounds.h)
     svg_start(mut p,mut db,Svg { d: v.doc, root: v.tree.boxes[b].node, css: .Some(v.css), images: v.images },area)
 }
 

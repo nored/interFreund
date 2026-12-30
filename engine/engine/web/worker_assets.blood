@@ -12,12 +12,12 @@ priv struct SheetMemo {
 
 priv struct WorkerAssets {
     active:bool = false
-    sheets:Vec<SheetMemo> = []
+    sheets: Vec<SheetMemo> = []
     cost:u64 = 0
     fonts:fonts.WebCache = fonts.WebCache.new()
 }
 
-pub fn WorkerFonts.begin_assets(mut cache:WorkerFonts,retain:bool,record:bool) {
+priv fn WorkerFonts.begin_assets(mut cache:WorkerFonts,retain:bool,record:bool) {
     if !retain { cache.assets = WorkerAssets {} }
     // Only the network worker can attest to the previous session ticket
     // and policy. Never use a caller-provided session name as a key.
@@ -42,9 +42,15 @@ priv fn memo_sheet(mut memo:WorkerAssets,text:str,url:str,quirks:dom.Quirks,read
     let sheet = css.parse_document_sheet(text,url,quirks)
     let weight = text.len()*8 + url.len() + (sheet.rules.len()+sheet.at_rules.len())*1024
     if weight <= 2097152 && sheet.source == text {
-        while memo.sheets.len()>=16 || memo.cost+weight>8388608 {
-            let item = memo.sheets.remove(0) catch { NotFound {} => return sheet }
-            memo.cost -= item.cost
+        let drop_count: u64 = 0
+        while memo.sheets.len() - drop_count >= 16 || memo.cost + weight > 8388608 {
+            memo.cost -= memo.sheets[drop_count].cost
+            drop_count += 1
+        }
+        if drop_count > 0 {
+            let keep = memo.sheets.len() - drop_count
+            for j in 0..keep { memo.sheets.swap(j, j + drop_count) }
+            memo.sheets.truncate(keep)
         }
         memo.sheets.push(SheetMemo {sheet:sheet.clone(),quirks,cost:weight})
         memo.cost += weight

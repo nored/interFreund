@@ -292,9 +292,9 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
     let back = p.host.at
     let gone: Vec<u64> = []
     p.host.loads.for_each { id, l => if l.doc == doc { gone.push(id) } }
-    for id in gone {
-        p.host.io.cancel(net.ReqId { raw: id })
-        let _ = p.host.loads.remove(id)
+    for request_id in gone {
+        p.host.io.cancel(net.ReqId { raw: request_id })
+        let _ = p.host.loads.remove(request_id)
         if p.host.active > 0 { p.host.active -= 1 }
     }
     p.host.enter(doc)
@@ -842,7 +842,7 @@ priv fn land_window(mut h: Host, window: u32) {
 /// returns. Its client needs the frame tree to install its dialog listener.
 /// Accept subscriptions and queued settings now. Evaluations, navigation
 /// and other commands that need a live heap still wait for the page loop.
-priv fn guest_frame(mut h: Host, window: u32, f: [u8], opening: Option<str>, mut preloads: u64) -> Guest {
+priv fn guest_frame(mut h: Host, window: u32, f: [u8], request: Option<str>, mut preloads: u64) -> Guest {
     if f.len() < 5 { return .Waiting }
     let session = std.bytes.load_u32_le(f, 1)
     let v = std.json.decode_value_bytes(f[5..], 64) catch { std.json.Bad { .. } => return .Waiting }
@@ -857,7 +857,7 @@ priv fn guest_frame(mut h: Host, window: u32, f: [u8], opening: Option<str>, mut
         if session == h.tops[i].number {
             if op == "close_window" { return .Nobody }
             if op == "run" {
-                let .Some(opening) = opening else { return .Go }
+                let .Some(opening) = request else { return .Go }
                 if !h.tools.sessions.any({ s => s.window == window && s.page }) { return .Nobody }
                 tell_all(h.tools, window, "Page.javascriptDialogOpening", opening)
             }

@@ -15,7 +15,7 @@ pub fn storage_text(mut rt: js.Runtime, value: js.Value) -> str fails { js.Throw
 }
 priv fn storage_wide(s: str) -> Option<Vec<u8>> {
     if !s.starts_with(STORAGE_TAG) { return .None }
-    let bytes = std.enc.base64_decode_vec(s[STORAGE_TAG.len()..], .Standard) catch { _ => return .None }
+    let bytes = std.enc.base64_decode_vec(s[STORAGE_TAG.len()..], .Standard) ?? return .None
     if bytes.len() % 2 != 0 { return .None }
     .Some(move bytes)
 }

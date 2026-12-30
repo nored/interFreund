@@ -43,8 +43,7 @@ pub fn print_list(tree: layout.Tree, doc: dom.Document, styles: css.Styles, mut 
 /// stacking context stays with its enclosing item. Mark the descendants
 /// as well: neither their line boxes nor their anchors belong to the flow.
 pub fn repeated_boxes(tree: layout.Tree, doc: dom.Document, styles: css.Styles) -> Vec<bool> {
-    let found = false
-    for pin in tree.pins { if pin.fixed { found = true; break } }
+    let found = for pin in tree.pins { if pin.fixed { break true } } else { false }
     if !found || tree.boxes.is_empty() || !valid_links(tree, doc, styles) { return [] }
     let sc = build(tree,doc,styles)
     let selected = Vec.filled(sc.items.len(),false)
@@ -66,7 +65,7 @@ pub fn repeated_boxes(tree: layout.Tree, doc: dom.Document, styles: css.Styles) 
     boxes
 }
 
-pub fn print_part(tree: layout.Tree, doc: dom.Document, styles: css.Styles, mut db: fonts.FontDb, images: Images,
+priv fn print_part(tree: layout.Tree, doc: dom.Document, styles: css.Styles, mut db: fonts.FontDb, images: Images,
                   clip: base.Rect, backgrounds: bool, repeated: [bool], overlay: bool) -> Vec<Draw> {
     if tree.boxes.is_empty() || !valid_links(tree, doc, styles) { return [] }
     let scene = build(tree, doc, styles)

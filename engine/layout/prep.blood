@@ -162,7 +162,10 @@ priv fn same_font(a: css.TextStyle, b: css.TextStyle) -> bool {
 
 priv fn Ctx.ready_with(mut c: Ctx, mut p: Prep, s: css.Styles, mut db: fonts.FontDb, i: u32) {
     if i < p.group.len() && p.group[i] != NONE { return }
-    while p.group.len() <= i { p.group.push(NONE) }
+    if p.group.len() < (i).to_u64() + 1 {
+        p.group.reserve((i).to_u64() + 1 - p.group.len())
+        while p.group.len() <= i { p.group.push(NONE) }
+    }
     let group = i
     for j in p.fonts {
         if same_font(text_at(c,s,i), text_at(c,s,j)) { group = j; break }
@@ -264,7 +267,10 @@ priv fn options(t: css.TextStyle, size: f32, rtl: bool) -> fonts.ShapeOptions {
 
 priv fn face_for(mut c: Ctx, mut p: Prep, s: css.Styles, mut db: fonts.FontDb, tx: u32, ch: u32) -> u32 {
     if ch < 0x250 {
-        while p.faces.len() <= tx { p.faces.push([]) }
+        if p.faces.len() < (tx).to_u64() + 1 {
+            p.faces.reserve((tx).to_u64() + 1 - p.faces.len())
+            while p.faces.len() <= tx { p.faces.push([]) }
+        }
         if p.faces[tx].is_empty() { p.faces[tx] = Vec.filled(0x250, NONE) }
         let v = p.faces[tx][ch]
         if v != NONE { return v }

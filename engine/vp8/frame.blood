@@ -32,8 +32,7 @@ pub fn encode(pixels: [u8], width: u32, height: u32, quality: u32) -> Vec<u8> {
     if width == 0 || height == 0 || width > 16383 || height > 16383 || quality > 100 { return [] }
     let area = width * height
     if pixels.len() != area.to_u64()*4 { return [] }
-    let alpha = false
-    for i in 0..area { if pixels[4*i+3] != 255 { alpha = true; break } }
+    let alpha = for i in 0..area { if pixels[4*i+3] != 255 { break true } } else { false }
     let q = ((100 - quality) * 127 + 50) / 100
     let w = bool_writer()
     // Color, clamping, segmentation, loop filter, one token partition.

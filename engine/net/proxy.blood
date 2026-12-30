@@ -51,7 +51,7 @@ pub fn parse_no_proxy(list: str) -> Vec<str> {
 /// `s` with ASCII letters in lower case, always a new string.
 pub fn lower(s: str) -> str from {} {
     let v = std.bytes.of_str(s)
-    for i in 0..v.len() { v[i] = std.text.ascii_lower(v[i]) }
+    for byte in mut v { byte = std.text.ascii_lower(byte) }
     v.into_str() ?? ""
 }
 

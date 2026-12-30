@@ -145,11 +145,10 @@ priv fn keep_place(mut h: Host) {
         let b = h.view.tree.of_node[a.node.ix]
         let .Some((top, _first, port)) = port_of(h, a.at) else { continue }
         if b == layout.NONE { continue }
-        let moved_by_hand = false
-        for w in a.way {
+        let moved_by_hand = for w in a.way {
             let c = if w.0 < h.view.tree.of_node.len() { h.view.tree.of_node[w.0] } else { layout.NONE }
-            if c == layout.NONE || css.keeps_no_anchor(h.view.styles, h.view.tree.boxes[c].style) || !(placed_by(h, c) is .Some(p) && p == w.1) { moved_by_hand = true; break }
-        }
+            if c == layout.NONE || css.keeps_no_anchor(h.view.styles, h.view.tree.boxes[c].style) || !(placed_by(h, c) is .Some(p) && p == w.1) { break true }
+        } else { false }
         if moved_by_hand { continue }
         let .Some(r) = spot(h, b, top) else { continue }
         let by = (r.y - port.y).round() - a.y.round()

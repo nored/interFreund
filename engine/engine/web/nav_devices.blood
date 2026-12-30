@@ -53,6 +53,7 @@ pub fn CredentialsContainer_store(mut rt: js.Runtime, credential: js.Value) -> j
 pub fn CredentialsContainer_prevent_silent_access() -> js.Value { js.UNDEFINED }
 
 // -- Wake lock: the screen never sleeps -----------------------------------------------------------
+@derive(Copy)
 pub struct WakeLockSentinel { priv released: bool = false }
 pub fn Navigator_wake_lock(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_WAKE_LOCK) }
 pub fn WakeLock_request(mut rt: js.Runtime, kind: WakeLockType) -> js.Value {
@@ -135,7 +136,9 @@ pub fn DeprecatedStorageQuota_request_quota(mut rt: js.Runtime, bytes: u64, done
 // -- No plugins and no PDF viewer: the lists are there and empty ------------------------------------
 // `pdfViewerEnabled` false and empty lists go together (the HTML standard, "PDF viewing support"). Chrome has five
 // names for its viewer there: we show no PDF, and pages offer a link instead when told so.
+@derive(Copy)
 pub struct Plugin {}
+@derive(Copy)
 pub struct MimeType {}
 pub fn NavigatorPlugins_plugins(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PLUGIN_ARRAY) }
 pub fn NavigatorPlugins_mime_types(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_MIME_TYPE_ARRAY) }

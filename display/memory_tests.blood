@@ -9,30 +9,28 @@ test "firmware and reusable CMA are not deducted again" {
     assert rss_limit(m) == 208 * 1024
     assert heap_mib(m, 8100) == 73
     assert heap_mib(m, 3600) == 77
-    assert can_capture(m, 8100)
 }
 
-test "low CMA affects discretionary work without exhausting Linux memory" {
+test "low CMA increases the memory reserve for buffer migration" {
     let m = readings(PI_INFO, std.u64.MAX, 0)
     m.available = 74 * 1024
-    assert can_capture(m, 8100)
+    let normal = reserve(m, 8100)
     m.free_cma = 1024
-    assert !can_capture(m, 8100)
+    assert reserve(m, 8100) == normal + 8100
     assert m.available > LOW_KIB && rss_limit(m) == 208 * 1024
-    assert can_capture(m, 3600)
 }
 
-test "a smaller cgroup constrains the heap and prevents optional capture" {
+test "a smaller cgroup constrains the heap" {
     let m = readings(PI_INFO, 160 * 1048576, 48 * 1048576)
     assert m.available == 112 * 1024
     assert heap_mib(m, 8100) == 33
     let over = readings(PI_INFO, 1000, 1001)
-    assert over.available == 0 && heap_mib(over, 8100) == 16 && !can_capture(over, 8100)
+    assert over.available == 0 && heap_mib(over, 8100) == 16
 }
 
 test "absent CMA figures and unknown headroom are safe" {
     let absent = readings("", std.u64.MAX, 0)
-    assert heap_mib(absent, 8100) == 48 && !can_capture(absent, 8100)
+    assert heap_mib(absent, 8100) == 48
     let m = readings("MemTotal: 327680 kB\nMemAvailable: 299000 kB\n", std.u64.MAX, 0)
     assert rss_limit(m) == 160 * 1024
     assert heap_mib(m, 8100) == 80

@@ -12,8 +12,7 @@ pub fn FontDb.css_instance(mut db: FontDb, id: FaceId, size: f32, settings: Vec<
     if id.ix >= db.faces.len() { return NO_FACE }
     if db.info(id).axes.is_empty() { return id }
     if settings.is_empty() {
-        let optical = false
-        for a in db.info(id).axes { if a.tag == 0x6F70737A { optical = true; break } }
+        let optical = for a in db.info(id).axes { if a.tag == 0x6F70737A { break true } } else { false }
         if !optical || size <= 0.0 { return id }
     }
     let face = db.faces[id.ix]
@@ -165,13 +164,12 @@ priv fn feature_variation(d: [u8], f: Font, t: Tab) -> u64 {
         let set = a + off32(d, r)
         let n = off16(d, set)
         if n > 64 { continue }
-        let ok = true
-        for j in 0..n {
+        let ok = for j in 0..n {
             let q = set + off32(d, set + 2 + j * 4)
             let axis = off16(d, q + 2)
             if rd16(d, q) != 1 || axis >= f.norm.len() || f.norm[axis] < rd_f2dot14(d, q + 4)
-                || f.norm[axis] > rd_f2dot14(d, q + 6) { ok = false; break }
-        }
+                || f.norm[axis] > rd_f2dot14(d, q + 6) { break false }
+        } else { true }
         if ok { return a + off32(d, r + 4) }
     }
     0

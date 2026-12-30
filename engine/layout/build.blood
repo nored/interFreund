@@ -25,6 +25,7 @@ priv struct Frame {
     skip_summary: bool = false
 }
 
+@derive(Copy)
 priv struct Counter { name: base.Atom, value: i32, level: u64, reversed:bool = false }
 
 pub struct Builder {

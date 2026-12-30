@@ -168,9 +168,9 @@ priv fn restore_form_state(mut h: Host, form: [FormState]) {
                 let state = form[saved]
                 if state.tag == tag && state.ident == ident && state.ordinal == ordinal &&
                     (tag != "input" || state.kind == input_type(h.doc, at)) {
-                if tag == "textarea" { history_set_value(mut h, at, state.value.clone()) }
+                if tag == "textarea" { history_set_value(mut h, at, state.value) }
                 else if state.kind is "checkbox" | "radio" { HTMLInputElement_set_checked(mut h.doc, at, state.checked) }
-                else { history_set_value(mut h, at, state.value.clone()) }
+                else { history_set_value(mut h, at, state.value) }
                     saved += 1
                 }
             }
@@ -328,8 +328,8 @@ priv fn journal_write(mut h: Host, url: str, state: Option<WireGraph>, replace: 
 priv fn journal_reset(mut h: Host, from: u32, to: u32) {
     let j = h.journals.remove(from) ?? return
     h.journals = Map.new()
-    for i in 0..j.first.len() { forget_document(mut j.first[i], from, to) }
-    for i in 0..j.steps.len() { forget_document(mut j.steps[i], from, to) }
+    for entry in mut j.first { forget_document(mut entry, from, to) }
+    for step in mut j.steps { forget_document(mut step, from, to) }
     j.first.retain { e => e.context != NO_SLOT }
     h.journals.insert(to, move j)
 }

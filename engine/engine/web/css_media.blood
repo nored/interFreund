@@ -61,6 +61,7 @@ priv fn media_events(mut rt: js.Runtime) {
 }
 
 /// Nothing zooms here, so the visual viewport is the layout viewport.
+@derive(Copy)
 pub struct VisualViewport {}
 pub fn Window_visual_viewport(mut rt: js.Runtime) -> Handle { add_visual_viewport(mut rt, VisualViewport {}) }
 pub fn VisualViewport_offset_left(this: Handle) -> f64 { let _ = this; 0.0 }

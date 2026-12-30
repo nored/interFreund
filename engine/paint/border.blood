@@ -21,9 +21,9 @@ priv fn map_edges(e: base.Edges, k: f32, scale: f32) -> base.Edges {
 }
 
 /// Paint the border whose outer edge is `shape` and whose used widths are `e`.
-priv fn paint_border(mut p: Painter, scale: f32, sides: [css.BorderSide; 4], shape: RBox, e: base.Edges) {
+priv fn paint_border(mut p: Painter, scale: f32, edges: [css.BorderSide; 4], shape: RBox, e: base.Edges) {
     // Too thin to show two lines or two shades: one line in the plain colour.
-    let sides = sides
+    let sides = edges
     for i in 0u64..4 {
         let w = edge(e, i) * scale
         if sides[i].style is .Double && w < 2.5 || sides[i].style is .Groove | .Ridge && w < 1.5 { sides[i].style = .Solid }

@@ -81,6 +81,15 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     if h.io.waker.is_none() || !(url.starts_with("https://") || url.starts_with("http://")) { return .None }
     if kind is .Entry && fetch_origin(url) != origin { return .None }
     if kind is .Classic && origin.starts_with("https:") && url.starts_with("http:") { return .None }
+    let reg = worker.service
+    let format = match kind { .Entry => "entry", .Classic => "classic", .Module => "module", .Json => "json" }
+    if reg < h.services.registrations.len() && !(kind is .Entry) {
+        for script in h.services.registrations[reg].imports {
+            if script.url == url && script.format == format {
+                return .Some(WorkerText { source:script.source.clone(), muted:script.muted })
+            }
+        }
+    }
     let credentials: net.Credentials = if kind is .Classic { .Include }
         else if worker.module { match worker.credentials { .Omit => .Omit, .Include => .Include, _ => .SameOrigin } }
         else { .SameOrigin }
@@ -88,7 +97,8 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
     let policy: Option<net.CspRedirectPolicy> = if kind is .Entry { .None } else { worker_redirect_policy(h, policy_origin) }
-    let id = h.io.start(net.Request { url: move url, dest, mode, credentials, referrer: move referrer, worker_policy: move policy,
+    let cache:net.CacheMode = if reg < h.services.registrations.len() && h.services.registrations[reg].phase == "checking" { .NoCache } else { .Default }
+    let id = h.io.start(net.Request { url: url.clone(), dest, mode, credentials, cache, referrer: move referrer, worker_policy: move policy,
         referer_policy: "no-referrer", timeout_ms: 5000 })
     let stop = std.num.min(h.deadline, now() + 5000000000)
     inspect_sync(mut h,hook,id.raw,stop)
@@ -113,7 +123,12 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
             }
             .Done { bytes, .. } => {
                 if !ok || bytes.len() > 8388608 { return .None }
-                return .Some(WorkerText { source:std.text.from_utf8_lossy(bytes),muted })
+                let source = std.text.from_utf8_lossy(bytes)
+                if reg < h.services.registrations.len() && !(kind is .Entry) {
+                    h.services.registrations[reg].imports.push(StoredImport { url, format, source:source.clone(), muted })
+                    if h.services.registrations[reg].phase == "activated" { worker_changed(mut h, reg) }
+                }
+                return .Some(WorkerText { source:move source,muted })
             }
             .Failed { kind: .Blocked, blocked_url, .. } => {
                 if blocked_url != "" {

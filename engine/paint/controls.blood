@@ -198,7 +198,6 @@ priv fn paint_control(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, nam
     if !input && !select && !textarea && name != base.atom.BUTTON { return }
     let button = name == base.atom.BUTTON || input && (is_word(kind,"submit") || is_word(kind,"button") || is_word(kind,"reset"))
     let file = input && is_word(kind,"file")
-    let ix = v.tree.boxes[b].style
     let native = native_frame(v,b)
     let area = content_box(v,b)
     let color = ts.fill ?? ts.color
@@ -329,9 +328,13 @@ priv fn file_frame(mut p: Painter, v: View, ix: u32, r: base.Rect, edge: base.Co
 priv fn accent_color(v: View, n: base.NodeId, ts: css.TextStyle) -> base.Color {
     let at = n
     while at.is_some() && at.ix < v.doc.nodes.len() {
-        if at.ix < v.css.of_node.len() && resolved(v.css,v.css.of_node[at.ix],css.prop.ACCENT_COLOR) is .Some(x) && !(x is .Kw(css.kw.INHERIT | css.kw.UNSET)) {
-            if x is .Kw(css.kw.AUTO | css.kw.INITIAL) { break }
-            return css.resolve_color(x,css.ColorCtx { dark: ts.dark, cur: css.Paint { c: ts.color } }).c
+        if at.ix < v.css.of_node.len() {
+            if resolved(v.css,v.css.of_node[at.ix],css.prop.ACCENT_COLOR) is .Some(x) {
+                if !(x is .Kw(css.kw.INHERIT | css.kw.UNSET)) {
+                    if x is .Kw(css.kw.AUTO | css.kw.INITIAL) { break }
+                    return css.resolve_color(x,css.ColorCtx { dark: ts.dark, cur: css.Paint { c: ts.color } }).c
+                }
+            }
         }
         at = v.doc.nodes[at.ix].parent
     }

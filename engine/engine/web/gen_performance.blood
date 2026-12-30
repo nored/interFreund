@@ -13,7 +13,7 @@ pub fn call_performance(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bo
                 rt.ret = web.WindowOrWorkerGlobalScope_performance(mut rt)
             }
             3 => performance_3(mut rt, a)?
-            4 => performance_4(mut rt, a)?
+            4 => performance_4(mut rt, a)
             5 => performance_5(mut rt, a)?
             6 => performance_6(mut rt, a)?
             // EventCounts.size
@@ -420,7 +420,7 @@ pub fn call_performance(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bo
                 let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_OBSERVER, web.CLS_PERFORMANCE_OBSERVER)?
                 rt.ret = web.PerformanceObserver_take_records(mut rt, this)
             }
-            224 => performance_224(mut rt, a)?
+            224 => performance_224(mut rt, a)
             // PerformanceObserverEntryList.getEntries
             226 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_PERFORMANCE_OBSERVER_ENTRY_LIST, web.CLS_PERFORMANCE_OBSERVER_ENTRY_LIST)?
@@ -624,7 +624,7 @@ priv fn performance_3(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of EventCounts
 @inline(never)
-priv fn performance_4(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn performance_4(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_ref(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.EventCounts_pair_at(rt, this, i)
@@ -803,7 +803,7 @@ priv fn performance_221(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// PerformanceObserver.supportedEntryTypes
 @inline(never)
-priv fn performance_224(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn performance_224(mut rt: js.Runtime, a: js.Args) {
     rt.ret = web.PerformanceObserver_supported_entry_types(mut rt)
 }
 

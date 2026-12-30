@@ -67,13 +67,13 @@ priv fn taken_item(mut rt: js.Runtime, this: Handle, v: js.Value) -> js.Value fa
     if r.cls != want { fail web.bind.no_match(mut rt, v, if want == CLS_DOM_POINT { "SVGPoint" } else { IFACES[want].name }) }
     if item_owner(rt, r).is_undefined() { return v }
     if want == CLS_SVG_LENGTH { let (unit, spec) = svg_length_of(rt, Handle { ix: r.ix }); let h = add_svg_length(mut rt, SVGLength { unit, spec }); return wrap_svg_length(mut rt, h) }
-    if want == CLS_SVG_NUMBER { let v = rt.host.slots.svg_number.at[r.ix].v; let h = add_svg_number(mut rt, SVGNumber { v }); return wrap_svg_number(mut rt, h) }
+    if want == CLS_SVG_NUMBER { let number = rt.host.slots.svg_number.at[r.ix].v; let h = add_svg_number(mut rt, SVGNumber { v: number }); return wrap_svg_number(mut rt, h) }
     if want == CLS_SVG_TRANSFORM {
         let copy = same_transform(rt.host.slots.svg_transform.at[r.ix])
         let h = add_svg_transform(mut rt, move copy)
         return wrap_svg_transform(mut rt, h)
     }
-    let p = rt.host.slots.dom_point_read_only.at[r.ix].clone()
+    let p = rt.host.slots.dom_point_read_only.at[r.ix]
     let h = DOMPoint_new(mut rt, p.x, p.y, p.z, p.w)
     wrap_dom_point_read_only(mut rt, h)
 }
@@ -160,8 +160,8 @@ pub fn SVGListMembers_initialize(mut rt: js.Runtime, this: Handle, v: js.Value) 
 }
 priv fn put_svg_item(mut rt: js.Runtime, this: Handle, at: u64, item: js.Value) -> js.Value {
     let list = wrap_svg_length_list(mut rt, this)
+    rt.host.slots.svg_length_list.at[this.ix].items.insert(at, item) ?? return js.UNDEFINED
     set_item_owner(mut rt, item, list)
-    rt.host.slots.svg_length_list.at[this.ix].items.insert(at, item) catch { _ => () }
     svg_list_changed(mut rt, list)
     item
 }
@@ -174,13 +174,13 @@ pub fn SVGListMembers_append_item(mut rt: js.Runtime, this: Handle, v: js.Value)
 pub fn SVGListMembers_replace_item(mut rt: js.Runtime, this: Handle, v: js.Value, i: u32) -> js.Value fails { js.Throw } {
     let item = taken_item(mut rt, this, v)?
     check_svg_index(mut rt, this, i, "replaceItem")?
-    let old = rt.host.slots.svg_length_list.at[this.ix].items.remove(i.to_u64()) catch { _ => js.UNDEFINED }
+    let old = rt.host.slots.svg_length_list.at[this.ix].items.remove(i.to_u64()) ?? fail win_error(mut rt,"IndexSizeError","Missing list item")
     set_item_owner(mut rt, old, js.UNDEFINED)
     put_svg_item(mut rt, this, i.to_u64(), item)
 }
 pub fn SVGListMembers_remove_item(mut rt: js.Runtime, this: Handle, i: u32) -> js.Value fails { js.Throw } {
     check_svg_index(mut rt, this, i, "removeItem")?
-    let old = rt.host.slots.svg_length_list.at[this.ix].items.remove(i.to_u64()) catch { _ => js.UNDEFINED }
+    let old = rt.host.slots.svg_length_list.at[this.ix].items.remove(i.to_u64()) ?? fail win_error(mut rt,"IndexSizeError","Missing list item")
     set_item_owner(mut rt, old, js.UNDEFINED)
     let list = wrap_svg_length_list(mut rt, this)
     svg_list_changed(mut rt, list)
@@ -218,7 +218,7 @@ priv fn svg_turn(angle: f32, cx: f32, cy: f32) -> SVGTransform {
     let m = mat_translate(cx.to_f64(), cy.to_f64(), 0.0).times(mat_rotate(0.0, 0.0, 1.0, angle.to_f64())).times(mat_translate(0.0 - cx.to_f64(), 0.0 - cy.to_f64(), 0.0))
     SVGTransform { kind: 4, m, angle, cx, cy }
 }
-priv fn same_transform(t: SVGTransform) -> SVGTransform { SVGTransform { kind: t.kind, m: t.m, angle: t.angle, cx: t.cx, cy: t.cy } }
+priv fn same_transform(t: SVGTransform) -> SVGTransform { SVGTransform { kind: t.kind, m: t.m.clone(), angle: t.angle, cx: t.cx, cy: t.cy } }
 priv fn svg_transform_text(t: SVGTransform) -> str {
     match t.kind {
         2 => "translate(${css.num_text(t.m.m[12])} ${css.num_text(t.m.m[13])})"
@@ -232,7 +232,7 @@ priv fn svg_transform_text(t: SVGTransform) -> str {
 priv fn set_svg_transform(mut rt: js.Runtime, this: Handle, move t: SVGTransform) {
     t.list = rt.host.slots.svg_transform.at[this.ix].list
     t.matrix = rt.host.slots.svg_transform.at[this.ix].matrix
-    if t.matrix.is_object() { rt.host.slots.dom_matrix_read_only.at[unwrap(rt, t.matrix).ix] = t.m }
+    if t.matrix.is_object() { rt.host.slots.dom_matrix_read_only.at[unwrap(rt, t.matrix).ix] = t.m.clone() }
     let list = t.list
     rt.host.slots.svg_transform.at[this.ix] = move t
     svg_list_changed(mut rt, list)

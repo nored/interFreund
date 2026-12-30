@@ -1,6 +1,7 @@
 namespace web
 
 priv const API_XHR: u32 = 0x584852
+@derive(Copy)
 pub struct XMLHttpRequestUpload {}
 pub struct XMLHttpRequest {
     pub snapshot: js.Value = js.NULL

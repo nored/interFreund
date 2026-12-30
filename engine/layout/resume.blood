@@ -100,6 +100,7 @@ priv fn stacks(a:css.ComputedStyle) -> bool {
     !a.transform.is_empty() || !a.filters.is_empty() || !a.backdrop_filters.is_empty() || a.will_change_contains
 }
 
+@derive(Copy)
 priv enum Lines { Same, Moved, Other }
 
 /// `.Same` for text styles that prepare the same text and give the same
@@ -107,13 +108,19 @@ priv enum Lines { Same, Moved, Other }
 /// when the text itself may break or shape in another way.
 priv fn same_lines(mut c:Ctx,s:css.Styles,mut db:fonts.FontDb,old:u32,now:u32) -> Lines {
     if old == now { return .Same }
-    while c.text_pairs.len() <= now { c.text_pairs.push(NONE) }
+    if c.text_pairs.len() < (now).to_u64() + 1 {
+        c.text_pairs.reserve((now).to_u64() + 1 - c.text_pairs.len())
+        while c.text_pairs.len() <= now { c.text_pairs.push(NONE) }
+    }
     if c.text_pairs[now] == old { return .Same }
     let a = s.texts[old]
     let z = s.texts[now]
     if !same_source(a,z) || a.transform != z.transform || a.list_type != z.list_type || a.list_inside != z.list_inside ||
         (a.list_image is .None) != (z.list_image is .None) || a.quotes != z.quotes || a.emphasis != z.emphasis { return .Other }
-    while c.ts.len() <= now + 1 { c.ts.push(TStyle {}) }
+    if c.ts.len() < (now + 1).to_u64() + 1 {
+        c.ts.reserve((now + 1).to_u64() + 1 - c.ts.len())
+        while c.ts.len() <= now + 1 { c.ts.push(TStyle {}) }
+    }
     if !c.ts[old].ready { return .Other }
     c.ready(s,mut db,now)
     if c.ts[now].face != c.ts[old].face || c.ts[now].size != c.ts[old].size || c.ts[now].mode != c.ts[old].mode ||
@@ -213,6 +220,7 @@ pub fn Tree.try_restyle(mut t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.Font
 @derive(Copy)
 pub struct Touched { pub node:base.NodeId, pub at:base.NodeId }
 
+@derive(Copy)
 priv enum Enclosing { Open, Sealed, Control }
 
 /// What `up` or the nearest box around it means for the nodes inside. Layout
@@ -487,8 +495,8 @@ priv fn restyle_boxes(mut c:Ctx,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,
     if texts {
         // The line breaker compares indexes, and equal metrics don't make
         // two of them one. Name the styles a new solve would name.
-        for i in 0..c.items.len() { c.items[i].tx = c.ls[c.w[c.items[i].box].ls].text }
-        for i in 0..c.sources.raw.len() { c.sources.raw[i].tx = c.ls[c.w[c.sources.raw[i].box].ls].text }
+        for item in mut c.items { item.tx = c.ls[c.w[item.box].ls].text }
+        for source in mut c.sources.raw { source.tx = c.ls[c.w[source.box].ls].text }
         keep_texts(mut c,s)
     }
     true
@@ -526,8 +534,11 @@ priv fn entangled(c:Ctx,b:u32) -> bool {
         let l = c.st(at)
         if l.column_count > 0 || !(l.column_width is .Auto) || c.w[at].flags & (W_RUBY | W_ANNOTATION) != 0 ||
             !(c.tx(at).mode is .HorizontalTb) { return true }
-        if !c.grid_of.is_empty() && c.t.boxes[at].kind is .Grid && c.grid_of.lookup(c.w[at].ls) is .Some(g) &&
-            (c.grids[g].columns.subgrid || c.grids[g].rows.subgrid) { return true }
+        if !c.grid_of.is_empty() && c.t.boxes[at].kind is .Grid {
+            if c.grid_of.lookup(c.w[at].ls) is .Some(g) {
+                if c.grids[g].columns.subgrid || c.grids[g].rows.subgrid { return true }
+            }
+        }
         at = c.t.boxes[at].parent
     }
     false

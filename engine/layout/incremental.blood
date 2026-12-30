@@ -62,7 +62,7 @@ priv struct Leaf {
     trim:u8 = 0
 }
 
-@derive(Copy)
+
 priv struct SavedRow { line:Line, frag:Frag, cut:Cut }
 
 // Do not admit runs whose glyphs depend on the alternate case,

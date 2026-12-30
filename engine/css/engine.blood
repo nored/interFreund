@@ -379,11 +379,10 @@ priv fn reindex(mut e: Engine) {
             if e.reader && !reader_rule(rule.block, vars) { continue }
             // Media and feature queries cannot vary across elements. In
             // particular, avoid parsing them for every universal selector.
-            let active = true
-            for cond in rule.conditions {
-                if cond.0 == "media" && !query_active(mut queries,e.media,cond.1,false) { active = false; break }
-                if cond.0 == "supports" && !query_active(mut features,e.media,cond.1,true) { active = false; break }
-            }
+            let active = for cond in rule.conditions {
+                if cond.0 == "media" && !query_active(mut queries,e.media,cond.1,false) { break false }
+                if cond.0 == "supports" && !query_active(mut features,e.media,cond.1,true) { break false }
+            } else { true }
             if !active { continue }
             let signature = block_fingerprint(rule.block)
             let block_id = j.to_u32()

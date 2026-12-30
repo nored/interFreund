@@ -2,6 +2,7 @@
 /// objects stay alive and mutations remain observable through a getter.
 namespace web
 
+@derive(Copy)
 priv enum ChannelType { RGB, Percent, Angle, Number, HWBHue }
 priv fn channel_type(cls: u16, i: u64) -> ChannelType {
     if i == 3 { return .Percent }

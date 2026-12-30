@@ -111,7 +111,7 @@ priv fn svg_pattern(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a:
     let bm = tile.c.canvas.finish()
     let transform = read_transforms(attr(d,n,"patternTransform")) ?? base.IDENTITY
     if p.c.record { p.c.ops.push(.Pattern(q.clone(),a.rule,move bm,transform.mul(translate(x,y)).mul(scaling(w/dw,h/dh)),a.fill_alpha)); return }
-    p.c.canvas.fill_pattern(q,a.rule,bm,transform.mul(translate(x,y)).mul(scaling(w/dw,h/dh)),true,true,.Smooth,a.fill_alpha,.SrcOver)
+    p.c.canvas.fill_pattern(q,a.rule,bm,transform.mul(translate(x,y)).mul(scaling(w/dw,h/dh)),raster.PatternRepeat { repeat_x: true, repeat_y: true },.Smooth,a.fill_alpha,.SrcOver)
 }
 
 /// SVG's default mask is luminance times alpha. Work in a separate layer so

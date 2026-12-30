@@ -1,6 +1,7 @@
 /// `CSSRule` and everything derived from it. An object names a `RuleNode`.
 namespace web
 
+@derive(Copy)
 pub struct CSSRule { pub id: u32 = NO_SLOT }
 
 /// The object of a rule, the same one as long as a script holds it.
@@ -278,7 +279,7 @@ pub fn CSSKeyframesRule_delete_rule(mut rt: js.Runtime, this: Handle, select: st
     let id = rule_id(rt, this)
     let .Some(i) = frame_at(rt.host, id, select) else { return }
     drop_rule(mut rt.host, rt.host.cssom.rules[id].kids[i])
-    let _ = try rt.host.cssom.rules[id].kids.remove(i)
+    let _ = rt.host.cssom.rules[id].kids.try_remove(i)
     let sheet = rt.host.cssom.rules[id].sheet
     touch(mut rt.host, sheet)
 }

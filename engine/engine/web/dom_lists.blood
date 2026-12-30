@@ -166,6 +166,7 @@ pub fn HTMLCollection_named_keys(mut rt: js.Runtime, this: Handle) -> Vec<str> {
 // Token lists
 
 /// The words of one attribute of one element, read from it each time.
+@derive(Copy)
 pub struct DOMTokenList { on: base.NodeId = base.NO_NODE, attr: base.Atom = base.NO_ATOM }
 
 pub fn token_list(mut rt: js.Runtime, n: base.NodeId, attr: base.Atom) -> Handle { add_dom_token_list(mut rt, DOMTokenList { on: n, attr }) }

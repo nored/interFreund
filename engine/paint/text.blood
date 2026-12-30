@@ -326,7 +326,6 @@ priv fn paint_text(mut p: Painter, mut db: fonts.FontDb, v: View, f: u32, l: u32
     let fr = v.tree.frags[f]
     let ts = text_style(v, fr.box)
     if !visible(ts) { return }
-    let run: view fonts.Run = v.tree.runs[fr.run]
     let x = ox + fr.x
     let top = oy + fr.y
     if !sees(p, text_ink(ts, rect(x, top, fr.w, fr.h))) { return }
@@ -684,8 +683,7 @@ priv fn ink_gaps(mut db: fonts.FontDb, run: fonts.Run, x: f32, y: f32, top: f32,
 
 /// Horizontal reach of the part of an outline between `lo` and `hi`.
 priv fn cross_band(q: raster.Path, lo: f32, hi: f32, mut l: f32, mut r: f32) {
-    let below = false
-    for pt in q.pts { if pt.y < hi { below = true; break } }
+    let below = for pt in q.pts { if pt.y < hi { break true } } else { false }
     if !below { return }
     let at: u64 = 0
     let cur = base.Point { x: 0.0, y: 0.0 }
@@ -856,11 +854,10 @@ priv fn elide(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, line: layou
     let ts = text_style(v,b)
     let rtl = ts.direction is .Rtl
     let edge = if rtl { area.x } else { area.right() }
-    let overflow = false
-    for i in line.from..line.to {
+    let overflow = for i in line.from..line.to {
         let f = v.tree.frags[i]
-        if (rtl && ox+f.x < edge) || (!rtl && ox+f.x+f.w > edge) { overflow = true; break }
-    }
+        if (rtl && ox+f.x < edge) || (!rtl && ox+f.x+f.w > edge) { break true }
+    } else { false }
     if !overflow { return false }
     let dots = shape_line(mut db,ts,"…")
     let at = if rtl { area.right() } else { area.x }

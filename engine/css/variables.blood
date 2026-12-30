@@ -60,6 +60,7 @@ priv fn lookup_var(st: Styles, source: u32, vars: Map<str, Option<str>>, name: s
 
 /// Keep only the pre-conversion spellings of values changed by typed
 /// registration, rather than a second copy of all inherited variables.
+@derive(Copy)
 priv struct Bindings {
     st:view Styles
     source:u32

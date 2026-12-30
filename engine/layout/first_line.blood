@@ -88,7 +88,10 @@ pub fn Ctx.make_line_style(mut c:Ctx,s:css.Styles,own:u32) {
     let made = in_line(s.texts[own],s.texts[key.1],s.texts[s.pool[key.0].text])
     c.line_texts.push(move made)
     let at = s.texts.len().to_u32() + c.line_texts.len().to_u32()
-    while c.ts.len() <= at { c.ts.push(TStyle {}) }
+    if c.ts.len() < (at).to_u64() + 1 {
+        c.ts.reserve((at).to_u64() + 1 - c.ts.len())
+        while c.ts.len() <= at { c.ts.push(TStyle {}) }
+    }
     c.line_styles.insert(key,at)
 }
 

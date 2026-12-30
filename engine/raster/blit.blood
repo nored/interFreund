@@ -283,7 +283,7 @@ fn over_row(mut d: [u8], s: [u8]) {
 
 // Everything but plain source-over goes through floats, eight pixels in planes.
 
-@derive(Copy)
+
 struct Px8 { r: simd<f32, 8>, g: simd<f32, 8>, b: simd<f32, 8>, a: simd<f32, 8> }
 
 @inline(always)

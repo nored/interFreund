@@ -131,6 +131,7 @@ priv fn same_layout_fields(st:Styles,old:u32,next:u32,reflow:bool,batch:bool) ->
 }
 
 /// What a changed style means for layout.
+@derive(Copy)
 pub enum LayoutChange { None, Transform, Some }
 
 /// Compare two styles of one pool. `pairs` has every (old, new) that takes part: a style that inherits from

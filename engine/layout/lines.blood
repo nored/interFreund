@@ -46,6 +46,7 @@ pub struct Piece {
     pub spaces: u32
 }
 
+@derive(Copy)
 priv struct Fill { end: Pos, forced: bool, last: bool, hyphen: bool, narrow: bool, clear: css.Clear }
 
 const NOWHERE: f32 = -1.0e30
@@ -978,8 +979,8 @@ priv fn Ctx.place_line(mut c: Ctx, k: Cont, q: Ifc, p0: Pos, fill: Fill, l: f32,
                 let t1 = t0
                 let w: f32 = 0.0
                 let sp: f32 = 0.0
-                let last = if i == end.i { end.s } else { it.s1 }
-                while s < last {
+                let stop = if i == end.i { end.s } else { it.s1 }
+                while s < stop {
                     let sg = c.segs[s]
                     let sg0 = if s > it.s0 { c.segs[s - 1].g } else { 0 }
                     w += if g1 > sg0 { c.advance(it.run, g1, sg.g) } else { sg.w }

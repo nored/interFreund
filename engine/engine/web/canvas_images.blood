@@ -106,9 +106,9 @@ priv fn cv_pattern(mut c: Drawing, pat: CanvasPattern, path: raster.Path, rule: 
         let mode = if layer { raster.Blend.SrcOver } else { c.state.blend }
         if stroke {
             let edge = raster.outline(path,c.state.line,2.0)
-            c.surface.fill_pattern(edge,.NonZero,pat.src.bm,pat.matrix,pat.repeat_x,pat.repeat_y,q,alpha,mode)
+            c.surface.fill_pattern(edge,.NonZero,pat.src.bm,pat.matrix,raster.PatternRepeat { repeat_x: pat.repeat_x, repeat_y: pat.repeat_y },q,alpha,mode)
         } else {
-            c.surface.fill_pattern(path,rule,pat.src.bm,pat.matrix,pat.repeat_x,pat.repeat_y,q,alpha,mode)
+            c.surface.fill_pattern(path,rule,pat.src.bm,pat.matrix,raster.PatternRepeat { repeat_x: pat.repeat_x, repeat_y: pat.repeat_y },q,alpha,mode)
         }
         cv_draw_stamps(mut c.surface,strikes,alpha,mode)
         if layer { c.surface.pop_layer() }

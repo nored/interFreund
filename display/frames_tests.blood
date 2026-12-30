@@ -1,10 +1,12 @@
 namespace display
 
 test "a split frame cannot overwrite the buffer Weston still holds" {
-    provide { Linux } {
-        let pool = Linux.buffer(c"test", 1)
-        assert pool >= 0
-        defer { let _ = Linux.close(pool) }
+    provide { std.sys.Host, Linux } {
+        let dir = std.r#test.TempDir.with_prefix("frames")?
+        defer dir.close_quiet()
+        let fd = std.sys.Fs.open(std.path.join(dir.path(), "buffer"), .ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let pool = fd.borrow().raw_fd()
         let s = Screen { fd: -1, pool, w: 2, h: 1 }
         s.busy[0] = true
         let t = Transfer { last: 1 }
@@ -22,41 +24,15 @@ test "a split frame cannot overwrite the buffer Weston still holds" {
     }
 }
 
-test "an initially empty document has time to populate but cannot wait forever" {
+test "heartbeats keep a static page alive without submitting another frame" {
     provide { Linux } {
         let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
-        let t = Transfer { last: 1 }
-        t.input.push_str("LE")
-        assert consume(mut s, mut t, 1)
-        for now in [21u64,61,90,91] {
-            t.input.push_str("HE")
-            assert consume(mut s, mut t, now) && t.last == now
-            assert blank_expired(t, now) == (now == 91)
+        let t = Transfer { last: 1, live: true }
+        for now in [21u64,61,90,120] {
+            t.input.push_str("H")
+            assert consume(mut s, mut t, now) && t.last == now && t.live
         }
-    }
-}
-
-test "an emptied live document expires despite heartbeats and a partial frame" {
-    provide { Linux } {
-        let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
-        let t = Transfer { last: 1, live: true, loading: false }
-        t.input.push_str("E")
-        assert consume(mut s, mut t, 12) && t.blank_deadline == 27
-        t.input.push_str("HEF")
-        assert consume(mut s, mut t, 22) && !blank_expired(t, 26)
-        assert blank_expired(t, 27) && !s.painted && s.current == 1
-    }
-}
-
-test "a navigation gives a new document its own startup interval" {
-    provide { Linux } {
-        let s = Screen { fd: -1, pool: -1, w: 2, h: 1 }
-        let t = Transfer { last: 1, live: true, loading: false }
-        t.input.push_str("E")
-        assert consume(mut s, mut t, 12)
-        t.input.push_str("LE")
-        assert consume(mut s, mut t, 16) && !blank_expired(t, 36)
-        t.input.push_str("LE")
-        assert consume(mut s, mut t, 50) && blank_expired(t, 106)
+        t.input.push_str("LH")
+        assert consume(mut s, mut t, 125) && !t.live && !s.painted
     }
 }

@@ -104,7 +104,7 @@ priv fn desc_put(mut rt: js.Runtime, this: Handle, name: str, value: str) fails 
     for d in mut rt.host.slots.font_face.at[this.ix].descs { if d.0 == name { d.1 = v.clone() } }
 }
 
-pub fn FontFace_new(mut rt: js.Runtime, family: str, source: TextOrBufferSource, descriptors: FontFaceDescriptors) -> Handle fails { js.Throw } {
+pub fn FontFace_new(mut rt: js.Runtime, family: str, source: TextOrBufferSource, descriptors: FontFaceDescriptors) -> Handle {
     let descs: Vec<(str, str)> = [("font-family", base.own(family))]
     for d in FONT_DESCS { descs.push((d.0.clone(), d.1.clone())) }
     let promise = rt.new_promise()

@@ -1,5 +1,6 @@
 namespace web
 
+@derive(Copy)
 pub struct ValidityState { pub owner: base.NodeId = base.NO_NODE }
 priv const MISSING_VALUE: u32 = 1
 priv const BAD_TYPE: u32 = 2

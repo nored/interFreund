@@ -5,10 +5,6 @@ pub fn serialize(doc: dom.Document, n: base.NodeId, outer: bool) -> str {
     markup(doc, n, outer, Serialization {}, false)
 }
 
-pub fn serialize_with_scripting(doc: dom.Document, n: base.NodeId, outer: bool, scripting: bool) -> str {
-    markup(doc, n, outer, Serialization { scripting }, false)
-}
-
 /// getHTML can include serializable roots or a caller-supplied list of shadow
 /// roots (including closed roots). innerHTML and outerHTML never include them.
 pub struct Serialization {

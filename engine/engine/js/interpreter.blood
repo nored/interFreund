@@ -15,7 +15,7 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
         rt.terminated = true
         fail rt.range_error("JavaScript source exceeds heap limit")
     }
-    let tree = parse_web(mut rt.host, source, external, false) catch {
+    let tree = parse_web(mut rt.host, source, ScriptOptions { external, module: false }) catch {
         js.ast.SyntaxError { message, pos } => { fail source_error(mut rt, message, source, name, pos) }
     }
     if !external && !tree.is_module && name == "" {
@@ -1407,7 +1407,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             let it = Iter { object: rt.hidden(state, 1), next: rt.hidden(state, 2) }
             if op == CLOSE_ITER {
                 if rt.hidden(state, 3) != TRUE {
-                    if c != 0 && rt.stack[base + b] == FALSE { let _ = try rt.close_iter(it) }
+                    if c != 0 && rt.stack[base + b] == FALSE { rt.close_after_throw(it) }
                     else { rt.close_iter(it)? }
                 }
                 return

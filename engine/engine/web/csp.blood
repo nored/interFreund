@@ -5,7 +5,9 @@
 /// `upgrade-insecure-requests` does nothing.
 namespace web
 
+@derive(std.Json)
 pub struct CspRule { name: str, sources: Vec<str> }
+@derive(std.Json)
 pub struct CspPolicy { report: bool, rules: Vec<CspRule> }
 
 /// Something a policy didn't let happen, on its way to the page as an event.
@@ -26,11 +28,11 @@ priv fn csp_parse(values: Vec<str>, report: bool, mut out: Vec<CspPolicy>) {
         for text in value.split(",") {
             let p = CspPolicy { report, rules: [] }
             for part in text.split(";") {
+                let tokens = part.split_whitespace()
+                if tokens.is_empty() { continue }
+                let name = tokens[0].ascii_lower_str()
                 let words: Vec<str> = []
-                for w in part.split_whitespace() { words.push(base.own(w)) }
-                if words.is_empty() { continue }
-                let name = words[0].ascii_lower_str()
-                let _ = try words.remove(0)
+                for i in 1..tokens.len() { words.push(base.own(tokens[i])) }
                 if !p.rules.any({ r => r.name == name }) { p.rules.push(CspRule { name, sources: move words }) }
             }
             if !p.rules.is_empty() { out.push(move p) }
@@ -179,7 +181,7 @@ priv fn csp_url_from(mut h: Host, name: str, url: str, own: net.CspOrigin, node:
         let end = if name == "frame-src" { " The request has been blocked.\n" } else { " The action has been blocked." }
         if report { end = " The policy is report-only, so the violation has been logged but no further action has been taken." }
         csp_say(mut h, if report { "info" } else { "error" }, "$what the following Content Security Policy directive: \"$text\".$note$end", visible)
-        let short = if redirected && name == "script-src" { visible.clone() } else if u.scheme is "http" | "https" | "ws" | "wss" { strip_fragment(url) } else { u.scheme.clone() }
+        let short = if redirected && name == "script-src" { visible } else if u.scheme is "http" | "https" | "ws" | "wss" { strip_fragment(url) } else { base.own(u.scheme) }
         csp_breach(mut h, name, text, short, report, base.NO_NODE)
     }
     if !ok && !quiet && h.tools.on && u.scheme is "http" | "https" {

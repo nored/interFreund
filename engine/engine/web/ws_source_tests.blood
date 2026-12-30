@@ -1,7 +1,7 @@
 namespace web
 
 test "a second broken connection preserves the committed event id" {
-    let p = Page.open(net.Handle.offline()?,PageOptions { scripts:true, visuals:false })
+    let p = Page.open(net.Handle.offline(),PageOptions { scripts:true, visuals:false })
     defer p.close()
     let _ = p.set_content("<p>events","https://example.test/")
     let .Some(heap) = p.open_heap(0) else { assert false; return }

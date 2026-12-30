@@ -1,6 +1,6 @@
 namespace css
 
-@derive(Copy)
+
 priv struct Units {
     zero: f32 = -1.0
     ex: f32 = -1.0

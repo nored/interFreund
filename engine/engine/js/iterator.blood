@@ -96,7 +96,7 @@ pub fn Runtime.iterate_to_vec(mut rt: Runtime, v: Value) -> Vec<Value> fails { T
     defer { rt.no_gc -= 1 }
     while rt.step(it)? is .Some(x) {
         if items.len() >= rt.max_stack {
-            let _ = try rt.close_iter(it)
+            rt.close_after_throw(it)
             fail rt.range_error("Too many iterator results")
         }
         items.push(x)
@@ -210,4 +210,9 @@ priv fn iterator_next(mut rt: Runtime, this: Value, kind: u32) -> Option<Value> 
         v = rt.get(o, k)?
     }
     .Some(if mode == 2 { rt.new_array([index, v]) } else { v })
+}
+
+// IteratorClose preserves the original throw when return() also throws.
+pub fn Runtime.close_after_throw(mut rt: Runtime, it: Iter) {
+    rt.close_iter(it) catch { Throw { .. } => return }
 }

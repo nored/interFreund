@@ -11,8 +11,8 @@ pub fn WindowSeed.empty() -> WindowSeed {
     WindowSeed { ready: Vec.new_linear<js.Runtime>(), ua: css.UaCache.empty() }
 }
 
-pub fn WindowSeed.prepare() -> WindowSeed fails { std.sys.IoError } {
-    let rt = js.Runtime.new()?
+pub fn WindowSeed.prepare() -> WindowSeed {
+    let rt = js.Runtime.new()
     install_window_core(mut rt)
     let seed = WindowSeed { ready: Vec.new_linear<js.Runtime>(), ua: css.UaCache.parse() }
     seed.ready.push_linear(move rt)

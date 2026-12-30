@@ -3,6 +3,7 @@ namespace raster
 
 /// How far filters move or spread pixels: left, top, right, bottom of what they read beyond
 /// what they write.
+@derive(Copy)
 struct Reach { x0: i32, y0: i32, x1: i32, y1: i32 }
 
 priv fn spread_of(sigma: f32) -> i32 {

@@ -133,7 +133,7 @@ priv fn H2.find(h: H2, id: u32) -> Option<u64> {
     .None
 }
 
-priv fn H2.drop(mut h: H2, i: u64) { let _ = try h.streams.remove(i) }
+priv fn H2.drop(mut h: H2, i: u64) { let _ = h.streams.try_remove(i) }
 
 /// Open a stream with its request. `None` when the server allows no more at once.
 pub fn H2.request(mut h: H2, fields: Vec<http.H2Field>, end: bool, mut out: std.bytes.Bytes) -> Option<u32> {

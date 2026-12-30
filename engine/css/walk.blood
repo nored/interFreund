@@ -83,7 +83,7 @@ priv fn required(s: Selector, include_self: bool) -> Needs {
     n
 }
 
-@derive(Copy)
+
 priv struct PathFilter { bits: [u64; 16] = [0; 16], ordinal: u32 = 0 }
 
 @inline
@@ -357,8 +357,7 @@ priv fn possible_names(d:dom.Document, sel:Selector) -> bool {
         for a in c.attrs { if d.atoms.find(a.name).is_none() { return false } }
         for pred in c.tests {
             if !(pred.k is kw.IS | kw.WHERE | kw.MATCHES | kw.WEBKIT_ANY | kw.HAS) { continue }
-            let possible = false
-            for sub in pred.sub.items { if possible_names(d,sub) { possible = true; break } }
+            let possible = for sub in pred.sub.items { if possible_names(d,sub) { break true } } else { false }
             if !possible { return false }
         }
     }
@@ -413,15 +412,15 @@ priv fn list_container(mut st:Styles, n:base.NodeId) { if !st.containers.contain
 
 /// Style `top` and what is below it, as far as `plan` says that something can be different there. `all`:
 /// everything can. `alone`: end at `top` and tell what those below it have to know.
-priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: Plan, top: base.NodeId, depth: u32, all: bool, alone: bool = false) -> u8 {
+priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: Plan, top: base.NodeId, depth: u32, initial_all: bool, alone: bool = false) -> u8 {
     if depth > 32 { return NOTHING }
     let tree = if depth == 0 { doc.root } else { top }
     let n = top
     let before_top = st.of_node[top.ix]
     let rem_before = if st.root_face != NO_STYLE { st.texts[st.root_face].size } else { -1.0f32 }
-    // Not `all` for the whole walk, but below this element.
+    // Not `initial_all` for the whole walk, but below this element.
     let within = base.NO_NODE
-    let all = all
+    let all = initial_all
     // The root itself starts from the initial size.
     let root_size: f64 = if st.root_face != NO_STYLE && doc.at(top).parent != doc.root { st.texts[st.root_face].size.to_f64() } else { 16.0 }
     let hits: Vec<Hit> = []
@@ -686,12 +685,11 @@ priv fn style_tree(e: Engine, mut doc: dom.Document, mut st: Styles, mut plan: P
                 for j in 0..hits.len() {
                     let h = hits[j]
                     if !(h.pseudo is .None) {
-                        let ok = true
-                        for cond in rule_at(e,h.r).conditions {
+                        let ok = for cond in rule_at(e,h.r).conditions {
                             if cond.0 == "container" {
-                                if !container_list(e,st,doc,n,cond.1) { ok = false; break }
+                                if !container_list(e,st,doc,n,cond.1) { break false }
                             }
-                        }
+                        } else { true }
                         if !ok { continue }
                         if !pseudos.contains(h.pseudo) { pseudos.push(h.pseudo) }
                     }

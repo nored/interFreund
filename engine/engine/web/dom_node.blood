@@ -141,7 +141,7 @@ pub fn new_text(mut rt: js.Runtime, s: str, owner: base.NodeId) -> base.NodeId {
     t
 }
 
-pub fn Node_normalize(mut rt: js.Runtime, this: base.NodeId) fails { js.Throw } {
+pub fn Node_normalize(mut rt: js.Runtime, this: base.NodeId) {
     let at = rt.host.doc.next_in(this, this)
     while at.is_some() {
         if !(rt.host.doc.nodes[at.ix].kind is .Text) {
@@ -512,7 +512,7 @@ pub fn CharacterData_substring_data(mut rt: js.Runtime, this: base.NodeId, offse
     if offset > len { fail dom_error(mut rt, "IndexSizeError", "The offset $offset is larger than the length $len") }
     units_slice(rt.host.doc.nodes[this.ix].text, offset, offset + std.num.min(count, len - offset))
 }
-pub fn CharacterData_append_data(mut rt: js.Runtime, this: base.NodeId, data: str) fails { js.Throw } {
+pub fn CharacterData_append_data(mut rt: js.Runtime, this: base.NodeId, data: str) {
     append_text(mut rt, this, data)
 }
 pub fn CharacterData_insert_data(mut rt: js.Runtime, this: base.NodeId, offset: u32, data: str) fails { js.Throw } { replace_data(mut rt, this, offset, 0, data)? }

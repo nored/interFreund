@@ -24,6 +24,7 @@ pub const EMPTY: Value = Value { bits: 0xFFFA_0000_0000_0004 }
 pub const NAN: Value = Value { bits: 0x7FF8_0000_0000_0000 }
 
 /// A thrown JavaScript value on its way to a handler.
+@derive(Copy)
 pub struct Throw { pub v: Value }
 
 /// Arguments of a native call: registers `base..base + argc` of the runtime's stack.

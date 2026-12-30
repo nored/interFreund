@@ -52,8 +52,10 @@ pub struct NavigationDestination {
 }
 pub fn NavigationDestination.trace(d: NavigationDestination, mut m: Trace) { m.value(d.state); m.value(d.entry) }
 /// What an `intercept({precommitHandler})` gets to change the navigation with.
+@derive(Copy)
 pub struct NavigationPrecommitController { priv turn: u32 = 0, priv event: js.Value = js.UNDEFINED }
 pub fn NavigationPrecommitController.trace(c: NavigationPrecommitController, mut m: Trace) { m.value(c.event) }
+@derive(Copy)
 pub struct NavigationTransition {
     priv kind: NavigationType = .Push
     priv from: js.Value = js.UNDEFINED
@@ -62,6 +64,7 @@ pub struct NavigationTransition {
     priv finished: js.Value = js.UNDEFINED
 }
 pub fn NavigationTransition.trace(t: NavigationTransition, mut m: Trace) { for v in [t.from, t.to, t.committed, t.finished] { m.value(v) } }
+@derive(Copy)
 pub struct NavigationActivation { priv entry: js.Value = js.UNDEFINED, priv from: js.Value = js.NULL, priv kind: NavigationType = .Push }
 pub fn NavigationActivation.trace(a: NavigationActivation, mut m: Trace) { m.value(a.entry); m.value(a.from) }
 
@@ -342,7 +345,7 @@ pub fn Navigation_reload(mut rt: js.Runtime, options: NavigationReloadOptions) -
     let go = navigate_turn(mut rt, ask) catch { js.Throw { v } => return nav_refuse(mut rt, r, v) }
     // A lazy frame that hasn't loaded yet has nothing to load again.
     if go && !rt.host.view.asleep {
-        if !state.is_undefined() { let _ = try keep_state(mut rt, state) }
+        if !state.is_undefined() { keep_state(mut rt, state) catch { js.Throw { v } => return nav_refuse(mut rt, r, v) } }
         rt.host.view.refresh = .Some((0.0, move url))
         rt.host.view.arrival = .Reload
     }
@@ -538,13 +541,13 @@ priv fn commit_travel(mut rt: js.Runtime, url: str) {
         let n = unwrap(rt, nav).ix
         if rt.host.slots.navigation.at[n].turn != 0 && rt.host.slots.navigation.at[n].ask.asked {
             taken = rt.host.slots.navigation.at[n].transition.is_object()
-            let _ = try commit_navigation(mut rt, n)
+            commit_navigation(mut rt, n) catch { js.Throw { v } => { report_event_error(mut rt, v); return } }
             done = true
             // Promises first, `popstate` then.
             settle(mut rt)
         }
     }
-    if !done { let _ = try commit_ask(mut rt, NavAsk { kind: .Traverse, url: base.own(url), same: true }, false) }
+    if !done { commit_ask(mut rt, NavAsk { kind: .Traverse, url: base.own(url), same: true }, false) catch { js.Throw { v } => { report_event_error(mut rt, v); return } } }
     if rt.host.view.retired { return }
     fire_popstate(mut rt)
     hash_event(mut rt, old)
@@ -637,7 +640,7 @@ priv fn navigation_settled(mut rt: js.Runtime, id: u32, f: js.Value, result: js.
         rt.host.slots.navigation.at[n].ask.asked = true
         let to = rt.host.slots.navigation.at[n].ask.to
         let e = nav_showing(mut rt, to)
-        if e is .Some(x) { let id = x.id.clone(); for f in rt.host.platform.realm.nav.faces { if f.0 == id { let v = rt.rooted(f.1); travel_turn(mut rt, v); return } } }
+        if e is .Some(x) { let face_id = x.id.clone(); for face in rt.host.platform.realm.nav.faces { if face.0 == face_id { let v = rt.rooted(face.1); travel_turn(mut rt, v); return } } }
         return
     }
     if id == 32 {
@@ -837,7 +840,7 @@ priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
         on = html_by_id(rt.host.doc, rt.host.doc.root, plain)
         name = move plain
     }
-    if on.is_some() { let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED); return true }
+    if on.is_some() { let _ = Element_scroll_into_view(mut rt, on, js.UNDEFINED) catch { js.Throw { .. } => return false }; return true }
     if !name.is_empty() && lower(name) != "top" { return false }
     if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
     true

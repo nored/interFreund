@@ -436,7 +436,7 @@ priv fn compute(mut st: Styles, mut atoms: base.Atoms, move data: Resolved, engi
             if PROP_FLAGS[p] & 1 == 0 { continue }
             units.percent = if p is prop.FONT_SIZE | prop.LINE_HEIGHT { units.em } else { -1.0 }
             let .Some(raw) = read_field(data.props, p) else { continue }
-            let basis = units
+            let basis = units.clone()
             if p == prop.FONT_SIZE && uses_font_length(raw) {
                 st.size_parents.insert(tx)
                 if font_sample(engine,st.texts[tx]) is .Some(sample) {
@@ -521,7 +521,7 @@ priv fn compute(mut st: Styles, mut atoms: base.Atoms, move data: Resolved, engi
             raw is .Dim { u:.Ch,v:amount } {
             st.ch_sizes.push((id,p,bounded(amount)))
         }
-        let basis = units
+        let basis = units.clone()
         if mentions_font(raw,true) { basis = measured_units(mut st,engine,basis,if root { tx } else { st.root_face },true) }
         // A box length waits for layout; what else is measured in `ch` can't be changed afterwards.
         if !box_length(p) && mentions_font(raw,false) { basis = measured_units(mut st,engine,basis,tx,false) }

@@ -14,7 +14,7 @@ priv struct Sources {
 }
 
 /// Every box's input to the constraint solver, taken after preparation.
-@derive(Copy, Eq)
+@derive(Eq)
 priv struct Made {
     kind:Kind
     pseudo:css.Pseudo
@@ -104,7 +104,10 @@ priv fn same_source(a:css.TextStyle,b:css.TextStyle) -> bool {
 priv fn settled(mut c:Ctx,s:css.Styles,mut db:fonts.FontDb,tx:u32) -> bool {
     let version = c.previous[0].version
     if version == db.version { return true }
-    while c.settled.len() <= tx { c.settled.push(0) }
+    if c.settled.len() < (tx).to_u64() + 1 {
+        c.settled.reserve((tx).to_u64() + 1 - c.settled.len())
+        while c.settled.len() <= tx { c.settled.push(0) }
+    }
     if c.settled[tx] == 0 {
         let t = s.texts[tx]
         let q = fonts.Query { families:t.families.clone(),weight:t.weight,slant:t.slant,stretch:t.stretch }
@@ -114,7 +117,10 @@ priv fn settled(mut c:Ctx,s:css.Styles,mut db:fonts.FontDb,tx:u32) -> bool {
 }
 
 priv fn same_text(mut c:Ctx,s:css.Styles,old:u32,now:u32) -> bool {
-    while c.text_pairs.len() <= now { c.text_pairs.push(NONE) }
+    if c.text_pairs.len() < (now).to_u64() + 1 {
+        c.text_pairs.reserve((now).to_u64() + 1 - c.text_pairs.len())
+        while c.text_pairs.len() <= now { c.text_pairs.push(NONE) }
+    }
     if c.text_pairs[now] == old { return true }
     let .Some(t) = c.previous[0].sources.texts.get_view(old) else { return false }
     if now >= s.texts.len() || !same_source(t,s.texts[now]) { return false }
@@ -425,7 +431,10 @@ priv fn ready_before(mut c:Ctx,s:css.Styles,mut db:fonts.FontDb,i:u32) -> bool {
     if !same_text_style(old,s.texts[i]) || !settled(mut c,s,mut db,i) ||
         !db.kept_since(c.previous[0].ts[i].face,c.previous[0].version) { return false }
     c.ts[i] = c.previous[0].ts[i]
-    while c.text_whole.len() <= i { c.text_whole.push(false) }
+    if c.text_whole.len() < (i).to_u64() + 1 {
+        c.text_whole.reserve((i).to_u64() + 1 - c.text_whole.len())
+        while c.text_whole.len() <= i { c.text_whole.push(false) }
+    }
     c.text_whole[i] = true
     true
 }

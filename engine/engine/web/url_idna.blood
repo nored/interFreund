@@ -61,10 +61,9 @@ priv fn valid_domain_context(host: str) -> bool {
     let .Ok(domain) = try std.url.domain_to_unicode_with(host,std.url.IdnaOptions {
         verify_dns_length:false, check_hyphens:false
     }) else { return false }
-    let bidi = false
-    for c in domain.chars() {
-        if fonts.label_direction(c) is .R | .AN { bidi = true; break }
-    }
+    let bidi = for c in domain.chars() {
+        if fonts.label_direction(c) is .R | .AN { break true }
+    } else { false }
     for label in domain.split(".") {
         if (label.contains("\u{200c}") || label.contains("\u{200d}")) && !valid_joiners(label) { return false }
         if bidi && !valid_bidi_label(label) { return false }

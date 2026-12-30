@@ -8,6 +8,7 @@ const SVG_LETTERS: u64 = 20_000
 priv struct TextPart { node: base.NodeId, pen: Pen, hidden: bool, path: base.NodeId = base.NO_NODE }
 
 /// A letter after white space is collapsed. `x` and `y` are NaN unless the page places it.
+@derive(Copy)
 priv struct TextCell { at: u32, raw: u32, part: u32, x: f32, y: f32, dx: f32, dy: f32 }
 
 priv struct TextWalk {
@@ -21,6 +22,7 @@ priv struct TextWalk {
 /// A shaped piece on its line. `x` counts from its chunk's start until the chunk is anchored.
 priv struct TextRun { run: fonts.Run, part: u32, from: u32, to: u32, x: f32, y: f32, first: u32, scale:f32 = 1.0, spacing:f32 = 0.0 }
 
+@derive(Copy)
 priv struct TextChunk { first: u64, last: u64, part: u32, width: f32 }
 
 priv fn text_lengths(g: Svg, n: base.NodeId, name: str, whole: f32, a: Pen) -> Vec<f32> {
@@ -41,7 +43,7 @@ priv fn walk_text(mut w: TextWalk, g: Svg, n: base.NodeId, a: Pen, hidden: bool,
     let d = g.d
     let from = w.cells.len()
     let part = w.parts.len().to_u32()
-    w.parts.push(TextPart { node: n, pen: a, hidden, path })
+    w.parts.push(TextPart { node: n, pen: a.clone(), hidden, path })
     let keep = attr(d,n,"xml:space") == "preserve"
     if svg_text_field(g,n,css.prop.WHITE_SPACE_COLLAPSE) is .Some(ts) { keep = keep || ts.white_space is .Pre | .PreWrap | .BreakSpaces }
     let child = d.at(n).first
@@ -125,7 +127,6 @@ priv fn svg_text(mut p: Painter,mut db: fonts.FontDb,g: Svg,n: base.NodeId,a: Pe
     if w.cells.is_empty() { return }
     let runs: Vec<TextRun> = []
     let chunks: Vec<TextChunk> = []
-    let drops: Vec<f32> = []
     let x: f32 = 0.0
     let y: f32 = 0.0
     let start: f32 = 0.0

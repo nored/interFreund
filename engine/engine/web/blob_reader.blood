@@ -1,5 +1,6 @@
 namespace web
 
+@derive(Copy)
 pub struct FileReader {
     pub state: u16 = 0
     pub serial: u32 = 0
@@ -7,6 +8,7 @@ pub struct FileReader {
     pub error: js.Value = js.NULL
 }
 pub fn FileReader.trace(r: FileReader, mut m: Trace) { m.value(r.result); m.value(r.error) }
+@derive(Copy)
 pub struct FileReaderSync {}
 pub fn FileReaderSync_new(mut rt: js.Runtime) -> Handle { add_file_reader_sync(mut rt,FileReaderSync {}) }
 pub fn FileReader_new(mut rt: js.Runtime) -> Handle { add_file_reader(mut rt,FileReader {}) }

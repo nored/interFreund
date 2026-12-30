@@ -1,7 +1,9 @@
 /// Media element state belongs to the document that owns the element.
 namespace web
 
+@derive(Copy)
 pub struct TimeRanges {}
+@derive(Copy)
 pub struct MediaError {}
 
 pub fn Audio_new(mut d: dom.Document, src: Option<str>) -> base.NodeId {
@@ -203,6 +205,7 @@ pub fn HTMLMediaElement_get_start_date(mut rt: js.Runtime) -> js.Value {
     v
 }
 
+@derive(Copy)
 pub struct VideoPlaybackQuality { pub created: f64 = 0.0 }
 pub fn HTMLVideoElement_get_video_playback_quality(mut rt: js.Runtime) -> Handle {
     let created = Performance_now(rt)
@@ -310,6 +313,7 @@ pub fn TextTrack_set_mode(mut rt: js.Runtime, this: Handle, value: TextTrackMode
 /// Metadata available without a decoder for a PCM WAV. Parsing is deliberately
 /// bounded to the supplied header bytes and accepts only complete, consistent
 /// RIFF/WAVE `fmt ` and `data` chunks.
+@derive(Copy)
 pub struct WavMetadata { pub duration: f64, pub channels: u16, pub sample_rate: u32 }
 
 pub fn pcm_wav_metadata(bytes: [u8]) -> Option<WavMetadata> {

@@ -1,6 +1,7 @@
 /// CloseWatcher, and interfaces around errors and reports that only carry what a page puts in them.
 namespace web
 
+@derive(Copy)
 pub struct CloseWatcher { priv active: bool = false, priv signal: js.Value = js.UNDEFINED }
 pub fn CloseWatcher.trace(w: CloseWatcher, mut m: Trace) { m.value(w.signal) }
 
@@ -24,7 +25,7 @@ pub fn CloseWatcher_destroy(mut rt: js.Runtime, this: Handle) {
         let r = rt.host.platform.realm.watchers[i]
         if unwrap(rt, rt.rooted(r)).ix == this.ix {
             rt.unroot(r)
-            let _ = try rt.host.platform.realm.watchers.remove(i)
+            let _ = rt.host.platform.realm.watchers.try_remove(i)
             break
         }
     }
@@ -58,6 +59,7 @@ priv fn watcher_escape(mut rt: js.Runtime) -> bool {
 }
 
 // -- Reports: the browser makes none, so an observer never hears of any --
+@derive(Copy)
 pub struct ReportingObserver { priv callback: js.Value = js.UNDEFINED }
 pub fn ReportingObserver.trace(o: ReportingObserver, mut m: Trace) { m.value(o.callback) }
 pub fn ReportingObserver_new(mut rt: js.Runtime, callback: js.Value, options: ReportingObserverOptions) -> Handle {

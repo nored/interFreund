@@ -32,14 +32,15 @@ priv fn ready(mut p: web.Page) -> bool {
 
 /// The pipe carries a one byte tag followed by exactly one viewport for a frame.
 /// Blocking on the pipe bounds outstanding work even on a slow compositor.
-priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { std.sys.Stdio, Sound } {
+priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { std.sys.Stdio, std.sys.Fs, Sound } {
     let next = 0u64
     let audio_due = 0u64
     let audio_bytes = std.bytes.Bytes.new()
     let phase = 0u64
     let video_dirty = false
+    let connectivity = 0u64
     let heartbeat = 0u64
-    let empty = false
+    let flush = 0u64
     let last_paint = 0u64
     let last_version = 0u64
     let last_hash = 0u64
@@ -63,8 +64,8 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
             // The navigation budget ends here. Scheduled scripts still have
             // the engine's per-task limit throughout the session.
             p.host.deadline = std.u64.MAX
+            connectivity = 0
             last_paint = 0
-            empty = false
             dirty = true
             refresh = std.u64.MAX
         }
@@ -72,8 +73,20 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
             target = r.1.clone()
             refresh = now + (std.f64.clamp(r.0, 0.0, 86400.0) * 1000000000.0).to_u64()
         }
+        if now >= connectivity {
+            p.set_online(!net.network_offline())
+            p.host.check_workers()
+            connectivity = now + 5 * SECOND
+        }
+        if now >= flush {
+            if p.host.persist_step() { flush = now + SECOND / 20 }
+            else {
+                std.sys.Stdio.eprintln("Could not save browser data")
+                flush = now + 10 * SECOND
+            }
+        }
         if now >= heartbeat {
-            if (try std.sys.Stdio.write_out(if empty { b"E" } else { b"H" })).is_err() { return 1 }
+            if (try std.sys.Stdio.write_out(b"H")).is_err() { return 1 }
             heartbeat = now + 5 * SECOND
         }
         if now >= audio_due || now >= next {
@@ -91,20 +104,13 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
             if dirty || motion { let _ = p.present() }
             let version = p.host.doc.version
             if last_paint == 0 || last_version != version || motion || (dirty && now >= last_paint + SECOND / 4) {
-                let frame = p.content_frame() ?? return 2
-                if frame is .Some(bitmap) {
-                    if bitmap.w != w || bitmap.h != h { return 3 }
-                    let hash = std.bytes.load_u64_le(std.hash.blake3(bitmap.px), 0)
-                    // Even pixel-identical content must cancel the empty timer.
-                    if empty || last_paint == 0 || last_hash != hash {
-                        if (try std.sys.Stdio.write_out(b"F")).is_err() { return 1 }
-                        if (try std.sys.Stdio.write_out(bitmap.px)).is_err() { return 1 }
-                        last_hash = hash
-                    }
-                    empty = false
-                } else {
-                    if !empty && (try std.sys.Stdio.write_out(b"E")).is_err() { return 1 }
-                    empty = true
+                let bitmap = p.screenshot(web.ShotOptions {}) ?? return 2
+                if bitmap.w != w || bitmap.h != h { return 3 }
+                let hash = std.bytes.load_u64_le(std.hash.blake3(bitmap.px), 0)
+                if last_paint == 0 || last_hash != hash {
+                    if (try std.sys.Stdio.write_out(b"F")).is_err() { return 1 }
+                    if (try std.sys.Stdio.write_out(bitmap.px)).is_err() { return 1 }
+                    last_hash = hash
                 }
                 last_paint = now
                 last_version = version
@@ -130,12 +136,15 @@ pub fn run(url: str, width: u32, height: u32, dpi: u32, cache: str) -> u8 needs 
     let network = net.Config {
         user_agent: AGENT, allow_file: false, cache_bytes: std.num.min(settings.script_limit / 16, 4 * MIB), max_body: 16 * MIB
         cache_dir: cache.clone(), max_per_host: 4
+        profile_dir: if cache.is_empty() { "" } else { std.path.join(cache, "profile") }
+        persist_cookies: !cache.is_empty()
     }
     let local = zone_name(std.sys.Fs.resolve("/etc/localtime") ?? "")
     let zone = std.sys.Fs.read_regular_bounded("/etc/localtime", 1_048_576) ?? std.bytes.Bytes.new()
     net.with_io(network, { move io =>
         let page = web.Page.open(move io, settings.clone())
         defer page.close()
+        if !cache.is_empty() { page.host.platform.session_name = "default" }
         if js.date.Zone.parse(local, zone) is .Some(z) {
             page.host.tools.zone_name = local.clone()
             page.host.tools.zone = .Some(z.clone())

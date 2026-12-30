@@ -31,17 +31,21 @@ pub fn BeforeUnloadEvent_set_return_value(mut rt: js.Runtime, this: Handle, s: s
     event_field(mut rt, this, "returnValue", v)
 }
 
-pub fn UIEvent_init_ui_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, window: js.Value, detail: i32) {
+pub fn UIEvent_init_ui_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, window: js.Value, detail: i32) {
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    Event_init_event(mut rt, this, name, bubbles, cancelable)
+    Event_init_event(mut rt, this, name, flags)
     event_field(mut rt, this, "view", if window.is_object() { window } else { js.NULL })
     event_field(mut rt, this, "detail", js.Value.int(detail))
 }
 
-pub fn MouseEvent_init_mouse_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, window: js.Value, detail: i32,
-        sx: i32, sy: i32, x: i32, y: i32, ctrl: bool, alt: bool, shift: bool, meta: bool, button: i16, related: js.Value) {
+pub fn MouseEvent_init_mouse_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, window: js.Value, detail: i32,
+        sx: i32, sy: i32, x: i32, y: i32, keys: LegacyModifiers, button: i16, related: js.Value) {
+    let ctrl = keys.ctrl
+    let alt = keys.alt
+    let shift = keys.shift
+    let meta = keys.meta
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    UIEvent_init_ui_event(mut rt, this, name, bubbles, cancelable, window, detail)
+    UIEvent_init_ui_event(mut rt, this, name, flags, window, detail)
     let o = event_data(mut rt, this)
     let mods = EventModifierInit { ctrl_key: ctrl, alt_key: alt, shift_key: shift, meta_key: meta, base: UIEventInit { detail, r#view: unwrap(rt, window) } }
     let init = MouseEventInit { base: move mods, client_x: x.to_f64(), client_y: y.to_f64(), screen_x: sx.to_f64(), screen_y: sy.to_f64(), button, related_target: unwrap(rt, related) }
@@ -49,42 +53,62 @@ pub fn MouseEvent_init_mouse_event(mut rt: js.Runtime, this: Handle, name: str, 
     rt.host.slots.event.at[this.ix].related = if related.is_object() { related } else { js.NULL }
 }
 
-pub fn KeyboardEvent_init_keyboard_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, window: js.Value, key: str, location: u32, ctrl: bool, alt: bool, shift: bool, meta: bool) {
+@derive(Copy)
+pub struct LegacyModifiers {
+    pub ctrl: bool
+    pub alt: bool
+    pub shift: bool
+    pub meta: bool
+}
+
+pub fn KeyboardEvent_init_keyboard_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, window: js.Value, key: str, location: u32, keys: LegacyModifiers) {
+    let ctrl = keys.ctrl
+    let alt = keys.alt
+    let shift = keys.shift
+    let meta = keys.meta
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    UIEvent_init_ui_event(mut rt, this, name, bubbles, cancelable, window, 0)
+    UIEvent_init_ui_event(mut rt, this, name, flags, window, 0)
     let o = event_data(mut rt, this)
     let mods = EventModifierInit { ctrl_key: ctrl, alt_key: alt, shift_key: shift, meta_key: meta, base: UIEventInit { r#view: unwrap(rt, window) } }
     let init = KeyboardEventInit { base: move mods, key: base.own(key), location }
     init.fill(mut rt, o)
 }
 
-pub fn CompositionEvent_init_composition_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, window: js.Value, data: str) {
+pub fn CompositionEvent_init_composition_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, window: js.Value, data: str) {
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    UIEvent_init_ui_event(mut rt, this, name, bubbles, cancelable, window, 0)
+    UIEvent_init_ui_event(mut rt, this, name, flags, window, 0)
     let v = rt.str(data)
     event_field(mut rt, this, "data", v)
 }
 
 pub fn TextEvent_data(mut rt: js.Runtime, this: Handle) -> js.Value { field_or(mut rt, this, "data", js.EMPTY_STRING) }
-pub fn TextEvent_init_text_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, window: js.Value, data: str) {
-    CompositionEvent_init_composition_event(mut rt, this, name, bubbles, cancelable, window, data)
+pub fn TextEvent_init_text_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, window: js.Value, data: str) {
+    CompositionEvent_init_composition_event(mut rt, this, name, flags, window, data)
 }
 
-pub fn MessageEvent_init_message_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, data: js.Value, origin: str, last: str, source: Option<MessageEventSource>, ports: js.Value) {
+pub fn MessageEvent_init_message_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit, data: js.Value, origin: str, last: str, source: Option<MessageEventSource>, ports: js.Value) {
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    Event_init_event(mut rt, this, name, bubbles, cancelable)
-    let init = MessageEventInit { data, origin: base.own(origin), last_event_id: base.own(last), source: source.clone() }
+    Event_init_event(mut rt, this, name, flags)
+    let init = MessageEventInit { data, origin: base.own(origin), last_event_id: base.own(last), source: source }
     let o = event_data(mut rt, this)
     init.fill(mut rt, o)
     if ports.is_object() { event_field(mut rt, this, "ports", ports) }
 }
 
-pub fn StorageEvent_init_storage_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool,
+pub fn StorageEvent_init_storage_event(mut rt: js.Runtime, this: Handle, name: str, flags: EventInit,
         key: Option<str>, old: Option<str>, value: Option<str>, url: str, storage: js.Value) {
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    Event_init_event(mut rt, this, name, bubbles, cancelable)
+    Event_init_event(mut rt, this, name, flags)
     let init = StorageEventInit { key: key.clone(), old_value: old.clone(), new_value: value.clone(), url: base.own(url) }
     let o = event_data(mut rt, this)
     init.fill(mut rt, o)
     if storage.is_object() { event_field(mut rt, this, "storageArea", storage) }
+}
+
+test "legacy event initializers keep bubbling and cancellation independent" {
+    let page = Page.open(net.Handle.offline(), PageOptions { scripts: true, visuals: false })
+    defer page.close()
+    let _ = page.set_content("<body></body>", "https://example.test/")
+    let result = page.evaluate("let e = document.createEvent('MouseEvent'); e.initMouseEvent('click',true,false,window,0,0,0,0,0,true,false,true,false,0,null); e.bubbles && !e.cancelable && e.ctrlKey && !e.altKey && e.shiftKey && !e.metaKey") ?? ""
+    assert result == "true"
 }

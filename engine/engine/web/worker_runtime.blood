@@ -36,6 +36,7 @@ priv struct WorkerInfo {
     loaded: bool = false
     source: Option<str> = .None
 }
+@derive(Copy)
 priv enum MailKind { Start, Message, Connect, Error, Broadcast, Routed, Stream(StreamFlight) }
 priv struct WorkerMail {
     kind: MailKind
@@ -51,7 +52,9 @@ priv struct WorkerMail {
     line: u32 = 0
     column: u32 = 0
 }
+@derive(Copy)
 pub struct Worker { priv ix: u32 = NO_SLOT }
+@derive(Copy)
 pub struct SharedWorker { priv port: js.Value = js.NULL }
 pub fn SharedWorker.trace(w: SharedWorker, mut m: Trace) { m.value(w.port) }
 
@@ -280,7 +283,7 @@ priv fn install_worker(mut rt: js.Runtime) {
         let ctor = rt.host.bindings.ctor[cls]
         rt.define_global(IFACES[cls].name,ctor)
         let dedicated = rt.key("DedicatedWorkerGlobalScope")
-        let _ = try rt.delete(g,dedicated)
+        let _ = rt.delete(g,dedicated) ?? false
     }
     web.bind.members(mut rt, CLS_WORKER_GLOBAL_SCOPE, g, js.UNDEFINED, true)
     web.bind.members(mut rt, cls, g, js.UNDEFINED, true)
@@ -288,7 +291,7 @@ priv fn install_worker(mut rt: js.Runtime) {
     // attribute is [Exposed=Window] (member exposure isn't generated).
     let xhr = prototype(mut rt,CLS_XML_HTTP_REQUEST)
     let key = rt.key("responseXML")
-    let _ = try rt.delete(xhr,key)
+    let _ = rt.delete(xhr,key) ?? false
     install_loop(mut rt, js.NULL)
     rt.set_heap_limit(std.num.min(WORKER_HEAP_LIMIT, rt.host.o.script_limit))
     if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
@@ -343,7 +346,7 @@ priv fn raise_worker_error(mut h: Host, message: str, place: str, line: u32, col
 priv fn receive_worker(mut rt: js.Runtime, id: u32) fails { js.Throw } {
     let mail = match move rt.host.platform.mail.remove(id) { .Some(m) => m, .None => return }
     rt.host.platform.mail_bytes -= mail_size(mail)
-    if mail.kind is .Stream(flight) { stream_deliver(mut rt,flight,mut mail.graph)?; return }
+    if mail.kind is .Stream(flight) { stream_deliver(mut rt,flight,mut mail.graph); return }
     if mail.kind is .Routed {
         if mail.target >= rt.host.platform.routes.len() { return }
         let route = rt.host.platform.routes[mail.target]

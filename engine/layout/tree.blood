@@ -166,7 +166,10 @@ pub struct Tree {
 }
 
 priv fn record_control(mut t:Tree, at:u32) {
-    while t.controls.len() <= at / 64 { t.controls.push(0) }
+    if t.controls.len() < (at / 64).to_u64() + 1 {
+        t.controls.reserve((at / 64).to_u64() + 1 - t.controls.len())
+        while t.controls.len() <= at / 64 { t.controls.push(0) }
+    }
     t.controls[at / 64] |= 1u64 << (at % 64)
 }
 

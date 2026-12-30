@@ -1,7 +1,7 @@
 /// Flex line formation and flexible lengths, in logical main/cross coordinates.
 namespace layout
 
-@derive(Copy)
+
 pub struct FlexItem {
     pub b:u32
     pub basis:f32
@@ -467,8 +467,8 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
     let total:f32 = 0.0
     for i in start..end {
         let a = flex_item(mut c,b,c.flex[i].b,w,ph,row,rev,flip)
-        c.flex[i] = a
         total += a.target + a.before + a.after
+        c.flex[i] = a
         if i > start { total += gap }
     }
     if !row && h.is_nan() {
@@ -521,7 +521,8 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
                     ascent = fmax(ascent,a.start + a.baseline)
                     descent = fmax(descent,a.end + a.cross - a.baseline)
                 }
-                c.flex[i] = a
+                c.flex[i].cross = a.cross
+                c.flex[i].baseline = a.baseline
             } else if c.st(a.b).width is .Auto && (wrap || !can_stretch(c,a,false)) {
                 // In a column the post-flex height determines the auto
                 // width before cross-axis alignment, not the flex basis.
@@ -532,7 +533,7 @@ pub fn Ctx.layout_flex(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,lo:f32,hi:f32) -> f32 
                     else { std.f32.NAN }
                 if !v.is_nan() {
                     a.cross = c.clamp_w(a.b,v,w,w - a.start - a.end)
-                    c.flex[i] = a
+                    c.flex[i].cross = a.cross
                 }
             }
             size = fmax(size,a.cross + a.start + a.end)

@@ -3,6 +3,7 @@ namespace layout
 /// Damage from an isolated inline restyle. The CSS pass guarantees the
 /// old pool is still addressable. Geometry edits preserve measured inputs;
 /// other edits must revalidate them from the rebuilt tree.
+@derive(Copy)
 priv enum Damage { Paint, Place, Geometry, Rebuild }
 
 priv fn damage(t:Tree,d:dom.Document,s:css.Styles) -> Damage {

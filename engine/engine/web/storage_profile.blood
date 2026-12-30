@@ -1,0 +1,300 @@
+namespace web
+
+/// Only committed data crosses a process boundary. A restored worker starts
+/// in a new realm when a request matches its scope.
+@derive(std.Json)
+priv struct StoredImport { url: str, format: str, source: str, muted: bool }
+@derive(std.Json)
+priv struct StoredWorker {
+    url: str, scope: str, module: bool, source: str
+    waiting: bool = false
+    csp: Vec<CspPolicy>, imports: Vec<StoredImport>
+}
+@derive(std.Json)
+priv struct StoredEntry {
+    url: str, request: Vec<net.Header>, vary: Vec<str>
+    status: u16, text: str, target: str, redirected: bool, kind: str
+    fields: Vec<net.Header>, present: bool, hash: str, size: u64
+}
+@derive(std.Json)
+priv struct StoredCache { name: Vec<u16>, entries: Vec<StoredEntry> = [] }
+@derive(std.Json)
+priv struct SiteIndex {
+    version: u32
+    origin: str
+    workers: Vec<StoredWorker> = []
+    caches: Vec<StoredCache> = []
+    retired: Vec<str> = []
+}
+priv struct SiteFiles {
+    origin: str
+    dirty: bool = false
+    loaded: bool = false
+    databases: bool = false
+    bodies: Vec<str> = []
+}
+
+/// Deleted caches stay readable through existing handles until their
+/// document goes away. Keep their files on disk without reloading the bodies.
+priv fn release_caches(mut state: ServiceState) {
+    for cache in state.caches {
+        if cache.live { continue }
+        for site in mut state.sites {
+            if site.origin == cache.origin { site.dirty = true; break }
+        }
+    }
+    state.caches.retain { c => c.live }
+}
+
+priv fn site_file(h: Host, origin: str) -> str {
+    "site-${storage_file(h.platform.session_name, origin)}"
+}
+
+priv fn site_changed(mut h: Host, origin: str) {
+    for s in mut h.services.sites {
+        if s.origin == origin { s.dirty = true; break }
+    }
+}
+priv fn worker_changed(mut h: Host, reg: u32) {
+    let origin = h.services.registrations[reg].origin.clone()
+    site_changed(mut h, origin)
+}
+priv fn cache_changed(mut h: Host, id: u32) {
+    let origin = h.services.caches[id].origin.clone()
+    site_changed(mut h, origin)
+}
+
+priv fn site_index(mut h: Host, origin: str) -> u64 {
+    for i in 0..h.services.sites.len() {
+        if h.services.sites[i].origin == origin { return i }
+    }
+    let index = h.services.sites.len()
+    h.services.sites.push(SiteFiles { origin:base.own(origin) })
+    index
+}
+
+priv fn load_site(mut h: Host, origin: str) -> bool {
+    if h.platform.session_name.is_empty() || h.io.waker.is_none() || origin.is_empty() ||
+        origin == "null" { return true }
+    let index = site_index(mut h, origin)
+    if h.services.sites[index].loaded { return true }
+    let file = site_file(h, origin)
+    let bytes = profile_read(mut h, file) ?? return false
+    if bytes.is_empty() { h.services.sites[index].loaded = true; return true }
+    let site = std.json.decode_bytes<SiteIndex>(bytes) ?? return false
+    if site.version != 1 || site.origin != origin || site.workers.len() + h.services.registrations.len() > 128 ||
+        site.caches.len() + h.services.caches.len() > 512 { return false }
+    let bodies: Set<str> = Set.new()
+    let caches: Vec<ObjectCache> = []
+    let size = cache_usage(h.services)
+    for c in move site.caches {
+        if c.entries.len() > 4096 { return false }
+        let cache = ObjectCache { origin:base.own(origin), name:move c.name }
+        for item in move c.entries {
+            if item.size > 64_000_000 || item.hash.len() != 64 { return false }
+            size += item.size + item.url.len() + 256
+            if size > CACHE_LIMIT { return false }
+            let kind = ResponseType.parse(item.kind) ?? return false
+            let _ = bodies.insert(item.hash.clone())
+            let response = SavedResponse { status:item.status, text:move item.text, url:move item.target,
+                redirected:item.redirected, kind, fields:move item.fields, present:item.present }
+            cache.entries.push(CacheItem { url:move item.url, request:move item.request, vary:move item.vary,
+                response:move response, hash:move item.hash, size:item.size })
+        }
+        caches.push(move cache)
+    }
+    // A previous process may have exited with detached caches still open.
+    for hash in move site.retired {
+        if hash.len() == 64 && bodies.insert(move hash) { h.services.sites[index].dirty = true }
+    }
+    h.services.caches.append_move(move caches)
+    h.services.sites[index].bodies = bodies.items_view().to_vec()
+    for w in move site.workers {
+        if !service_allowed(w.url) || !service_allowed(w.scope) || fetch_origin(w.url) != origin ||
+            fetch_origin(w.scope) != origin || w.source.len() > 8_388_608 { continue }
+        h.services.registrations.push(Registration { url:move w.url, scope:move w.scope, module:w.module,
+            origin:base.own(origin), owner:NO_SLOT, phase:if w.waiting { "installed" } else { "activated" }, source:move w.source,
+            csp:move w.csp, imports:move w.imports, valid:true })
+    }
+    h.services.sites[index].loaded = true
+    true
+}
+
+/// A cache match reads only the requested body. The hash also detects
+/// missing, truncated and misplaced files before a page receives any bytes.
+priv fn cached_response(mut h: Host, id: u32, i: u64) -> Option<SavedResponse> {
+    let entry: view CacheItem = h.services.caches[id].entries[i]
+    let response = entry.response.clone()
+    if entry.hash.is_empty() { return .Some(move response) }
+    let hash = entry.hash.clone()
+    let size = entry.size
+    let file = site_file(h, h.services.caches[id].origin)
+    let bytes = profile_read(mut h, "$file.$hash")?
+    if bytes.len() != size || std.enc.hex_32(std.hash.blake3(bytes)) != hash { return .None }
+    response.bytes = move bytes
+    .Some(move response)
+}
+
+// The site index is the commit point. Callbacks belong to their initiating
+// realm, including during install and activate. A second mutation while
+// the index is in flight must wait for the next index acknowledgement.
+priv const SITE_WAIT: u32 = 16
+priv const SITE_WRITING: u32 = 17
+priv const SITE_SAVED: u32 = 18
+priv const SITE_FAILED: u32 = 19
+
+priv fn site_result(mut rt:js.Runtime, origin:str, result:js.Value) -> js.Value {
+    if rt.host.platform.session_name.is_empty() || rt.host.io.waker.is_none() || !rt.host.o.scripts { return result }
+    let i = site_index(mut rt.host,origin)
+    let writing = rt.host.services.pending != 0 && rt.host.services.pending_area == NO_SLOT &&
+        rt.host.services.pending_site == i && rt.host.services.pending_hash.is_empty()
+    let dirty = rt.host.services.sites[i].dirty
+    if !dirty && !writing { return result }
+    let p = rt.new_promise()
+    if rt.host.services.work.len() >= 4096 {
+        let error = win_error(mut rt,"QuotaExceededError","Too many outstanding site writes")
+        rt.reject(p,error.v)
+        return p
+    }
+    let promise = rt.root(p)
+    let value = rt.root(result)
+    rt.host.services.serial = rt.host.services.serial.wrapping_add(1)
+    let id = rt.host.services.serial
+    let task = ServiceJob { reg:i.to_u32(), client:rt.host.at, op:if dirty { SITE_WAIT } else { SITE_WRITING },
+        promise:promise.ix, result:value.ix }
+    rt.host.services.work.insert(id,move task)
+    if !rt.host.persist_step() { finish_site_writes(mut rt.host,false) }
+    p
+}
+
+priv fn finish_site_writes(mut h:Host, ok:bool) {
+    let back = h.at
+    let more = false
+    for id in h.services.work.keys_view().to_vec() {
+        let task = h.services.work.get_view(id) ?? continue
+        if task.op != SITE_WAIT && task.op != SITE_WRITING { continue }
+        if ok && (task.op == SITE_WAIT || task.reg != h.services.pending_site) {
+            more = true
+            continue
+        }
+        let doc = task.client
+        let slot = h.services.work.index_of_opt(id) ?? continue
+        h.services.work.with_value_mut(slot,{ mut job => job.op = if ok { SITE_SAVED } else { SITE_FAILED } })
+        if doc < h.documents() {
+            h.enter(doc)
+            h.schedule(.Service,id,0,false)
+        }
+    }
+    h.enter(back)
+    if more && !h.persist_step() { finish_site_writes(mut h,false) }
+}
+
+/// Write new bodies before replacing the index. A change to one response
+/// leaves the other files untouched. Only a successful commit retires files.
+priv fn flush_site(mut h: Host, origin: str, index: u64) -> bool {
+    let file = site_file(h, origin)
+    // Send at most one body at a time. Keep bytes readable until the
+    // acknowledgement, even if a script deletes or replaces the entry.
+    h.services.pending_site = index
+    for cache in mut h.services.caches {
+        if !cache.live || cache.origin != origin { continue }
+        for item in mut cache.entries {
+            if !item.hash.is_empty() { continue }
+            let bytes = item.response.bytes.clone()
+            let hash = std.enc.hex_32(std.hash.blake3(bytes))
+            let id = h.io.local_id()
+            if !h.io.send_profile(id,"$file.$hash",move bytes,[]) { return false }
+            item.pending = id.raw
+            h.services.pending_hash = move hash
+            h.services.pending = id.raw
+            return true
+        }
+    }
+    let site = SiteIndex { version:1, origin:base.own(origin) }
+    let bodies: Set<str> = Set.new()
+    for r in h.services.registrations {
+        if r.origin != origin || r.removed || !(r.phase is "activated" | "installed" | "activating") { continue }
+        if r.phase != "activated" && !h.services.registrations.any({ old => !old.removed && old.scope == r.scope && old.phase == "activated" }) { continue }
+        site.workers.push(StoredWorker { url:r.url.clone(), scope:r.scope.clone(), module:r.module, waiting:r.phase != "activated",
+            source:r.source.clone(), csp:r.csp.clone(), imports:r.imports.clone() })
+    }
+    for id in 0..h.services.caches.len() {
+        if !h.services.caches[id].live || h.services.caches[id].origin != origin { continue }
+        let cache = StoredCache { name:h.services.caches[id].name.clone() }
+        for i in 0..h.services.caches[id].entries.len() {
+            let e: view CacheItem = h.services.caches[id].entries[i]
+            let r: view SavedResponse = e.response
+            let _ = bodies.insert(e.hash.clone())
+            cache.entries.push(StoredEntry { url:e.url.clone(), request:e.request.clone(), vary:e.vary.clone(),
+                status:r.status, text:r.text.clone(), target:r.url.clone(), redirected:r.redirected,
+                kind:base.own(r.kind.text()), fields:r.fields.clone(), present:r.present, hash:e.hash.clone(), size:e.size })
+        }
+        site.caches.push(move cache)
+    }
+    for cache in h.services.caches {
+        if cache.live || cache.origin != origin { continue }
+        for entry in cache.entries {
+            if !entry.hash.is_empty() && bodies.insert(entry.hash.clone()) { site.retired.push(entry.hash.clone()) }
+        }
+    }
+    let obsolete: Vec<str> = []
+    for hash in h.services.sites[index].bodies {
+        if !bodies.contains(hash) { obsolete.push(hash.clone()) }
+    }
+    // Keep retired hashes at the end until the new index is durable.
+    let known = bodies.items_view().to_vec()
+    let published = known.len()
+    known.append_move(obsolete.clone())
+    let id = h.io.local_id()
+    if !h.io.send_profile(id,file,std.bytes.of_str(std.json.encode(site)),move obsolete) { return false }
+    for key in h.services.work.keys_view().to_vec() {
+        let slot = h.services.work.index_of_opt(key) ?? continue
+        h.services.work.with_value_mut(slot,{ mut task =>
+            if task.op == SITE_WAIT && task.reg == index { task.op = SITE_WRITING }
+        })
+    }
+    h.services.pending = id.raw
+    h.services.sites[index].bodies = move known
+    h.services.published = published
+    h.services.sites[index].dirty = false
+    true
+}
+
+@derive(std.Json)
+priv struct StoredDatabase { name: str, body: str }
+
+priv fn load_databases(mut h: Host, origin: str) -> bool {
+    if h.platform.session_name.is_empty() { return true }
+    let index = site_index(mut h, origin)
+    if h.services.sites[index].databases { return true }
+    let file = storage_file(h.platform.session_name, origin)
+    let bytes = profile_read(mut h, "idb-$file") ?? return false
+    if !bytes.is_empty() {
+        let images = std.json.decode_bytes<Vec<StoredDatabase>>(bytes) ?? return false
+        // Admit the entire origin or none of it. Never overwrite an omitted
+        // database when a second origin fills the context quota.
+        let next = h.tools.databases.clone()
+        let revision = h.tools.database_revision
+        for db in move images {
+            if db.body.is_empty() { return false }
+            revision += 1
+            if !replace_image(mut next, DatabaseImage { origin:base.own(origin),
+                name:move db.name, body:move db.body, chain:revision, revision }) { return false }
+        }
+        h.tools.databases = move next
+        h.tools.database_revision = revision
+    }
+    h.services.sites[index].databases = true
+    true
+}
+
+priv fn write_databases(mut h: Host, id:net.ReqId, origin: str, images: Vec<DatabaseImage>) -> bool {
+    let list: Vec<StoredDatabase> = []
+    for db in images {
+        if db.origin == origin && !db.body.is_empty() {
+            list.push(StoredDatabase { name:db.name.clone(), body:db.body.clone() })
+        }
+    }
+    let file = storage_file(h.platform.session_name, origin)
+    h.io.send_profile(id, "idb-$file", std.bytes.of_str(std.json.encode(list)), [])
+}

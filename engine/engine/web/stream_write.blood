@@ -58,7 +58,9 @@ pub fn WritableStream.trace(s: WritableStream, mut m: Trace) {
     m.value(s.output)
     for action in s.queue { m.value(action.chunk); m.value(action.promise) }
 }
+@derive(Copy)
 pub struct WritableStreamDefaultController { pub stream: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct WritableStreamDefaultWriter {
     pub stream: js.Value = js.UNDEFINED
     pub closed: js.Value = js.UNDEFINED
@@ -73,7 +75,7 @@ pub fn WritableStreamDefaultController.trace(c: WritableStreamDefaultController,
 pub fn WritableStream_locked(rt: js.Runtime, this: Handle) -> bool { rt.host.slots.writable_stream.at[this.ix].writer.is_object() }
 
 priv fn write_watch(mut rt: js.Runtime, h: Handle, v: js.Value, op: u32) {
-    let promise = rt.promise_of(v) catch { js.Throw { v } => { write_fail(mut rt,h,v); return } }
+    let promise = rt.promise_of(v) catch { js.Throw { v: reason } => { write_fail(mut rt,h,reason); return } }
     let stream = wrap_writable_stream(mut rt,h)
     let ok = stream_native(mut rt,op,[stream])
     let no = stream_native(mut rt,if op == 44 { 45 } else { 22 },[stream])
@@ -277,7 +279,7 @@ priv fn write_settle(mut rt: js.Runtime, h: Handle, op: u32, arg: js.Value) {
                 let output = rt.host.slots.writable_stream.at[i].output
                 if output.is_object() {
                     let r = value_handle(rt,output)
-                    let _ = try read_close(mut rt,r)
+                    finish_read(mut rt,r)
                 }
                 let closed = rt.host.slots.writable_stream.at[i].closed
                 rt.resolve(abort,js.UNDEFINED)
@@ -319,7 +321,7 @@ priv fn write_queue(mut rt: js.Runtime, h: Handle, chunk: js.Value, closing: boo
     promise
 }
 
-priv fn write_abort(mut rt: js.Runtime, h: Handle, reason: js.Value) -> js.Value fails { js.Throw } {
+priv fn write_abort(mut rt: js.Runtime, h: Handle, reason: js.Value) -> js.Value {
     let i = h.ix
     if rt.host.slots.writable_stream.at[i].done || rt.host.slots.writable_stream.at[i].errored { return fetch_ok(mut rt,js.UNDEFINED) }
     let controller = rt.host.slots.writable_stream.at[i].signal
@@ -339,7 +341,7 @@ priv fn write_abort(mut rt: js.Runtime, h: Handle, reason: js.Value) -> js.Value
 }
 pub fn WritableStream_abort(mut rt: js.Runtime, this: Handle, reason: js.Value) -> js.Value fails { js.Throw } {
     if WritableStream_locked(rt,this) { fail rt.type_error("Stream is locked") }
-    write_abort(mut rt,this,reason)?
+    write_abort(mut rt,this,reason)
 }
 pub fn WritableStream_close(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
     if WritableStream_locked(rt,this) { fail rt.type_error("Stream is locked") }
@@ -392,7 +394,7 @@ pub fn WritableStreamDefaultWriter_write(mut rt: js.Runtime, this: Handle, chunk
 }
 pub fn WritableStreamDefaultWriter_abort(mut rt: js.Runtime, this: Handle, reason: js.Value) -> js.Value fails { js.Throw } {
     let h = writer_target(mut rt,this)?
-    write_abort(mut rt,h,reason)?
+    write_abort(mut rt,h,reason)
 }
 pub fn WritableStreamDefaultWriter_close(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
     let h = writer_target(mut rt,this)?

@@ -24,6 +24,7 @@ pub struct Events {
     priv quiet: u32 = 0
 }
 
+@derive(Copy)
 pub struct EventTarget {}
 pub fn EventTarget_new(mut rt: js.Runtime) -> Handle { add_event_target(mut rt, EventTarget {}) }
 
@@ -89,7 +90,7 @@ priv fn listener_list(mut s: Events, target: Ref) -> u32 {
 
 priv fn forget_listener(mut s: Events, i: u32, j: u64) {
     if s.depth != 0 { s.lists[i][j].removed = true }
-    else { let _ = try s.lists[i].remove(j) }
+    else { let _ = s.lists[i].try_remove(j) }
 }
 
 priv fn default_passive(d: dom.Document, target: Ref, name: str) -> bool {
@@ -130,7 +131,10 @@ pub fn EventTarget_add_event_listener(mut rt: js.Runtime, this: Ref, name: str, 
 pub fn EventTarget_remove_event_listener(mut rt: js.Runtime, this: Ref, name: str, callback: js.Value, options: js.Value) fails { js.Throw } {
     if !callback.is_nullish() && !callback.is_object() { fail rt.type_error("Expected EventListener") }
     let v = if options.is_object() { rt.get_str(options, "capture")? } else { options }
-    let capture = rt.truthy(v)
+    remove_listener(mut rt, this, name, callback, rt.truthy(v))
+}
+
+priv fn remove_listener(mut rt: js.Runtime, this: Ref, name: str, callback: js.Value, capture: bool) {
     let .Some(i) = rt.host.events.index.lookup(event_key(this)) else { return }
     for j in 0..rt.host.events.lists[i].len() {
         let x: view EventListenerRecord = rt.host.events.lists[i][j]

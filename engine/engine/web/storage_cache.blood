@@ -17,6 +17,9 @@ priv struct CacheItem {
     request: Vec<net.Header>
     vary: Vec<str>
     response: SavedResponse
+    pending: u64 = 0
+    hash: str = ""
+    size: u64 = 0
 }
 priv struct SavedResponse {
     status: u16
@@ -47,7 +50,11 @@ priv fn restore_response(mut rt: js.Runtime, move x: SavedResponse) -> js.Value 
     wrap_response(mut rt,r)
 }
 
-pub fn WindowOrWorkerGlobalScope_caches(mut rt: js.Runtime) -> js.Value { win_object(mut rt,CLS_CACHE_STORAGE) }
+pub fn WindowOrWorkerGlobalScope_caches(mut rt: js.Runtime) -> js.Value {
+    let origin = Window_origin(rt)
+    let _ = load_site(mut rt.host, origin)
+    win_object(mut rt,CLS_CACHE_STORAGE)
+}
 /// Cache names are DOMStrings, not USVStrings. Keep the UTF-16 units,
 /// including unpaired surrogates, without retaining a realm's Value.
 priv fn cache_name(mut rt:js.Runtime, value:js.Value) -> Vec<u16> fails { js.Throw } {
@@ -73,22 +80,26 @@ pub fn CacheStorage_open(mut rt: js.Runtime, value: js.Value) -> js.Value fails 
     let name = cache_name(mut rt,value)?
     let origin = Window_origin(rt)
     if origin == "null" || rt.host.view.opaque_origin { fail dom_error(mut rt,"SecurityError","Opaque origin") }
+    if !load_site(mut rt.host, origin) { fail dom_error(mut rt,"UnknownError","Could not read cache storage") }
     let id = object_cache_id(rt,name)
     if id == NO_SLOT {
         id = rt.host.services.caches.len().to_u32()
         if id >= 512 { fail dom_error(mut rt,"QuotaExceededError","Too many caches") }
         rt.host.services.caches.push(ObjectCache { origin:move origin,name:name.clone() })
+        cache_changed(mut rt.host, id)
     }
     // Each open gets a new wrapper over the same backing collection.
     let h = add_cache(mut rt,Cache { id })
-    wrap_cache(mut rt,h)
+    let v = wrap_cache(mut rt,h)
+    cache_result(mut rt,id,v)
 }
 pub fn CacheStorage_delete(mut rt: js.Runtime, value: js.Value) -> js.Value fails { js.Throw } {
     let name = cache_name(mut rt,value)?
     let id = object_cache_id(rt,name)
     if id == NO_SLOT { return js.FALSE }
     rt.host.services.caches[id].live = false
-    js.TRUE
+    cache_changed(mut rt.host, id)
+    cache_result(mut rt,id,js.TRUE)
 }
 pub fn CacheStorage_keys(mut rt: js.Runtime) -> js.Value {
     let origin = Window_origin(rt)
@@ -144,7 +155,7 @@ priv fn cache_query(mut rt: js.Runtime, id: u32, query: Option<CacheKey>, opts: 
             let item = add_request(mut rt,Request { url:move url,headers,signal })
             wrap_request(mut rt,item)
         } else {
-            let copy = rt.host.services.caches[id].entries[i].response.clone()
+            let copy = cached_response(mut rt.host, id, i) ?? continue
             restore_response(mut rt,move copy)?
         }
         if !all { return obj }
@@ -190,8 +201,63 @@ priv fn cache_remove(mut store: ObjectCache, q: CacheKey, opts: CacheQueryOption
 pub fn Cache_delete(mut rt: js.Runtime, this: Handle, request: RequestInfo, opts: CacheQueryOptions) -> js.Value fails { js.Throw } {
     let id = rt.host.slots.cache.at[this.ix].id
     let q = cache_key(mut rt,request)?
-    js.Value.bool(cache_remove(mut rt.host.services.caches[id],q,opts))
+    let removed = cache_remove(mut rt.host.services.caches[id],q,opts)
+    if removed { cache_changed(mut rt.host, id) }
+    cache_result(mut rt,id,js.Value.bool(removed))
 }
+
+priv fn cache_result(mut rt:js.Runtime, id:u32, value:js.Value) -> js.Value {
+    if id == NO_SLOT { return value }
+    let origin = rt.host.services.caches[id].origin.clone()
+    site_result(mut rt,origin,value)
+}
+priv const CACHE_LIMIT: u64 = 134_217_728
+priv fn cache_usage(state: ServiceState) -> u64 {
+    let size = 0u64
+    for cache in state.caches {
+        for e in cache.entries { size += std.num.max(e.size, e.response.bytes.len()) + e.url.len() + 256 }
+    }
+    size
+}
+
+priv fn cache_fits(state:ServiceState, id:u32, batch:Vec<CacheItem>) -> bool {
+    let size = cache_usage(state)
+    let count = state.caches[id].entries.len()
+    let replaced: Set<u64> = Set.new()
+    for e in batch {
+        let q = CacheKey {url:e.url.clone(),method:"GET",headers:e.request.clone()}
+        for i in 0..state.caches[id].entries.len() {
+            let old: view CacheItem = state.caches[id].entries[i]
+            if cache_entry_matches(old,q,CacheQueryOptions {}) && replaced.insert(i) {
+                size -= std.num.max(old.size, old.response.bytes.len()) + old.url.len() + 256
+                count -= 1
+            }
+        }
+        if e.response.bytes.len() > 64_000_000 { return false }
+        size += e.response.bytes.len()+e.url.len()+256
+        count += 1
+    }
+    size <= CACHE_LIMIT && count <= 4096
+}
+
+test "cache quota counts only entries retained after a replacement" {
+    let r = SavedResponse { status:200, text:"OK", url:"", redirected:false, kind:.Default, fields:[], present:true, bytes:[1u8] }
+    let item = CacheItem { url:"https://example.test/a", request:[], vary:[], response:r.clone() }
+    let state = ServiceState {}
+    let c = ObjectCache { origin:"https://example.test", name:[] }
+    c.entries.push(item.clone())
+    let other = CacheItem { url:"https://example.test/b", request:[], vary:[], response:r.clone() }
+    c.entries.push(other.clone())
+    state.caches.push(move c)
+    let room = CACHE_LIMIT - cache_usage(state)
+    state.caches[0].entries[1].size = room + 1
+    assert cache_fits(state,0,[item.clone()])
+    other.url = "https://example.test/c"
+    assert !cache_fits(state,0,[other.clone()])
+    item.response.bytes.push(2u8)
+    assert !cache_fits(state,0,[item.clone()])
+}
+
 priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem>) fails { js.Throw } {
     let id = rt.host.slots.cache.at[dest.ix].id
     if id == NO_SLOT {
@@ -206,14 +272,10 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
         rt.host.slots.cache.at[dest.ix].staging.append_move(move batch)
         return
     }
-    let size:u64 = 0
-    for cache in rt.host.services.caches {
-        for e in cache.entries { size += e.response.bytes.len()+e.url.len()+256 }
-    }
-    for e in batch { size += e.response.bytes.len()+e.url.len()+256 }
-    if size > 134217728 || batch.len()+rt.host.services.caches[id].entries.len() > 4096 {
+    if !cache_fits(rt.host.services,id,batch) {
         fail dom_error(mut rt,"QuotaExceededError","Cache limit exceeded")
     }
+    if !batch.is_empty() { cache_changed(mut rt.host, id) }
     for e in move batch {
         let q = CacheKey {url:e.url.clone(),method:"GET",headers:e.request.clone()}
         let _ = cache_remove(mut rt.host.services.caches[id],q,CacheQueryOptions {})
@@ -243,13 +305,15 @@ pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, respons
     let cb = stream_native(mut rt,100,[target,snapshot])
     rt.then(p,cb,js.UNDEFINED)
 }
-priv fn cache_put_done(mut rt: js.Runtime, h: Handle, cb: js.Value, value: js.Value) fails { js.Throw } {
+priv fn cache_put_done(mut rt: js.Runtime, h: Handle, cb: js.Value, value: js.Value) -> js.Value fails { js.Throw } {
     let temp = value_handle(rt,rt.hidden(cb,3))
     let bytes = source_bytes(mut rt,value)?
     let batch = std.mem.take(mut rt.host.slots.cache.at[temp.ix].staging)
     if batch.len() != 1 { fail rt.type_error("No pending cache write") }
     batch[0].response.bytes = move bytes
     cache_commit(mut rt,h,move batch)?
+    let id = rt.host.slots.cache.at[h.ix].id
+    cache_result(mut rt,id,js.UNDEFINED)
 }
 
 /// Populate a staging cache first; a failed fetch leaves the destination
@@ -279,7 +343,8 @@ priv fn cache_step(mut rt: js.Runtime, dest: js.Value, stage: js.Value, list: js
         let from = unwrap(rt, stage).ix
         let entries = std.mem.take(mut rt.host.slots.cache.at[from].staging)
         cache_commit(mut rt,target,move entries)?
-        return js.UNDEFINED
+        let id = rt.host.slots.cache.at[target.ix].id
+        return cache_result(mut rt,id,js.UNDEFINED)
     }
     let v = rt.get(list, js.Key.index(i))?
     let req = Handle { ix: unwrap(rt, v).ix }

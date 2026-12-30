@@ -56,8 +56,7 @@ fn C.tmp(mut p: C, op: Op, a: u32, b: u32) -> u32 fails { Bad } {
 }
 /// Places for the components of a value, wherever they are, as one value.
 fn C.gather(mut p: C, ty: Val, from: [u32]) -> Val fails { Bad } {
-    let all = true
-    for r in from { if !p.known[r] { all = false; break } }
+    let all = for r in from { if !p.known[r] { break false } } else { true }
     let out = p.room(ty)?
     for i in 0u32..from.len().to_u32() {
         if all { p.s.seed[out.at+i] = p.s.seed[from[i]]; p.known[out.at+i] = true }
@@ -287,8 +286,7 @@ fn C.postfix(mut p: C) -> Val fails { Bad } {
                 a = p.integer(a.count,INT)?
             } else if a.record == 0 { a = swizzle(a,field)? }
             else {
-                let found = false
-                for item in p.records[a.record-1].fields {
+                let found = for item in p.records[a.record-1].fields {
                     if item.name != field { continue }
                     let v = item.v
                     v.at += a.at
@@ -297,9 +295,8 @@ fn C.postfix(mut p: C) -> Val fails { Bad } {
                     v.why = a.why
                     if v.prec == 0 { v.prec = a.prec }
                     a = v
-                    found = true
-                    break
-                }
+                    break true
+                } else { false }
                 if !found { fail Bad { why:" no such field in structure",at:move field } }
             }
         } else if p.eat("[") { a = p.subscript(a)? }

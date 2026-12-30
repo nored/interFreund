@@ -161,6 +161,7 @@ priv const DRAW_ALLOWANCE: u64 = 2400000000
 /// Samples times instructions from which a triangle is worth handing out: 128 by 64 of the shortest shader that
 /// `execute_with_pool` queues.
 priv const PARALLEL_WORK: u64 = 786432
+@derive(Copy)
 priv struct DrawArgs { indexed: bool, instanced: bool, u: [u32;12] }
 
 priv fn draw_call(mut g: Context, name: str, a: Args, schedule: (mut Context, move DrawArgs) -> Reply) -> Reply {

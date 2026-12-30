@@ -88,12 +88,12 @@ pub fn xml_markup(d: dom.Document, top: base.NodeId, outer: bool) -> str {
     while (try work.pop()).ok() is .Some(v) {
         let e: view dom.Node = d.nodes[v.node.ix]
         if v.close {
-            let name = names.pop() catch { NotFound {} => "" }
+            let name = names.pop() ?? return x.out
             x.out.push("</")
             x.out.push(name)
             x.out.push(">")
             x.known.truncate(v.mark)
-            let _ = try around.pop()
+            let _ = around.try_pop()
             continue
         }
         match e.kind {

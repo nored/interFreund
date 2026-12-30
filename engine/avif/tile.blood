@@ -23,7 +23,7 @@ priv struct Tile {
     cells:Vec<Cell>,cdef:[u64;4] = [8;4]
     palettes:Vec<Palette> = [Palette {}],maps:Vec<u8> = []
 }
-@derive(Copy)
+
 priv struct Block {
     x:u64,y:u64,w:u64,h:u64,tw:u64 = 4,th:u64 = 4
     q:i32 = 0,seg:u64 = 0,skip:bool = false,loss:bool = false

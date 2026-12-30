@@ -348,15 +348,15 @@ pub fn HTMLElement_set_outer_text(mut rt: js.Runtime, this: base.NodeId, value: 
     let next = rt.host.doc.nodes[this.ix].next
     replace_node(mut rt, parent, f, this)?
     // The new text joins text on either side.
-    if next.is_some() { join_next(mut rt, rt.host.doc.nodes[next.ix].prev)? }
-    if prev.is_some() { join_next(mut rt, prev)? }
+    if next.is_some() { join_next(mut rt, rt.host.doc.nodes[next.ix].prev) }
+    if prev.is_some() { join_next(mut rt, prev) }
 }
 
-priv fn join_next(mut rt: js.Runtime, n: base.NodeId) fails { js.Throw } {
+priv fn join_next(mut rt: js.Runtime, n: base.NodeId) {
     if n.is_none() || !(rt.host.doc.nodes[n.ix].kind is .Text) { return }
     let x = rt.host.doc.nodes[n.ix].next
     if x.is_none() || !(rt.host.doc.nodes[x.ix].kind is .Text) { return }
     let more = rt.host.doc.nodes[x.ix].text.clone()
-    CharacterData_append_data(mut rt, n, more)?
+    CharacterData_append_data(mut rt, n, more)
     remove_node(mut rt, x)
 }

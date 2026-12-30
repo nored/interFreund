@@ -3,6 +3,7 @@
 /// `trusted` (`[Trusted="Html:Element innerHTML"]` in the IDL). Without a policy that is the ordinary conversion.
 namespace web
 
+@derive(Copy)
 pub enum Trust { Html, Script, Url }
 priv fn Trust.name(k: Trust) -> view str { match k { .Html => "TrustedHTML", .Script => "TrustedScript", .Url => "TrustedScriptURL" } }
 
@@ -140,7 +141,7 @@ pub fn is_trusted_script(rt: js.Runtime, v: js.Value) -> bool { trusted_value(rt
 priv fn code_allowed(mut rt: js.Runtime, text: str, sink: str) fails { js.Throw } {
     let how = demands(rt.host)
     if how == 0 { return }
-    if default_text(mut rt, text, .Script, sink)? is .Some(s) && s == text { return }
+    if default_text(mut rt, text, .Script, sink)? is .Some(s) { if s == text { return } }
     types_breach(mut rt, sink, text)
     if how == 2 { fail js.Throw { v: rt.new_error(js.P_EVAL_ERROR, "Evaluating a string as JavaScript violates this document's Trusted Type policy: it requires 'TrustedScript'.") } }
 }

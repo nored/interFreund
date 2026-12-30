@@ -473,8 +473,8 @@ priv fn cell_basis(c: Ctx, b: u32, ch: f32) -> f32 {
     ch
 }
 
-pub fn Ctx.auto_width(mut c: Ctx, b: u32, cw: f32, ch: f32, avail: f32, fit: bool) -> f32 {
-    let ch = cell_basis(c,b,ch)
+pub fn Ctx.auto_width(mut c: Ctx, b: u32, cw: f32, available_h: f32, avail: f32, fit: bool) -> f32 {
+    let ch = cell_basis(c,b,available_h)
     if c.t.boxes[b].kind is .Replaced {
         // Broken images with alternative text use ordinary block sizing.
         // Floats and atomic inlines still shrink to their fallback content.
@@ -526,7 +526,6 @@ priv fn icon_only(c: Ctx, b: u32) -> bool { c.w[b].nat.w == ICON && c.w[b].nat.h
 /// the width there is. The icon alone keeps its size unless both sides are given.
 priv fn Ctx.missing_size(mut c: Ctx, b: u32, cw: f32, ch: f32, avail: f32) -> (f32, f32) {
     let i = c.w[b].ls
-    let n = c.w[b].nat
     let x = c.t.boxes[b]
     let w = c.width_of(b, c.ls[i].width, cw, avail)
     let h = c.height_of(b, c.ls[i].height, ch)
@@ -718,8 +717,8 @@ pub fn Ctx.spent(c: Ctx) -> bool { c.work > 40_000 + 40 * c.t.boxes.len() }
 /// Lay out `b` and everything in it at border box width `w`. `h` is its border box height when the
 /// parent decides it, else NaN; `def` says percentages inside may refer to that `h`. `cw` and `ch`
 /// are the containing block's sizes. Sets the size, not the position.
-pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch: f32) {
-    let ch = cell_basis(c,b,ch)
+pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, available_h: f32) {
+    let ch = cell_basis(c,b,available_h)
     let slot = c.w[b].measure
     let loose = c.loose == b
     c.loose = NONE

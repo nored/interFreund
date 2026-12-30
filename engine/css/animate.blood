@@ -112,7 +112,7 @@ priv fn declared_value(st: Styles, id: u32, p: u16, v: Val, u: Units) -> Val {
     if p == prop.OBJECT_POSITION {
         // Keyframes become px before apply_box runs. Match the static
         // basis here too, using the ancestor rather than the target box.
-        let w = u
+        let w = u.clone()
         let parent = st.resolved[id].parent
         w.media.container_width = if parent == NO_STYLE { 0.0 } else { st.resolved[parent].cw }
         w.media.container_height = if parent == NO_STYLE { 0.0 } else { st.resolved[parent].ch }
@@ -158,7 +158,7 @@ priv fn frame_fields(d: dom.Document, n: base.NodeId, st: Styles, id: u32, x: De
 }
 
 /// The values that all samples together give, over style `id`.
-priv fn sampled(e: Engine, d: dom.Document, n: base.NodeId, st: Styles, id: u32, list: [AnimSample], rem: f64) -> (Vec<Field>, Vec<(str, str)>) {
+priv fn sampled(e: Engine, d: dom.Document, n: base.NodeId, st: Styles, id: u32, animations: [AnimSample], rem: f64) -> (Vec<Field>, Vec<(str, str)>) {
     let t = st.texts[st.pool[id].text]
     let media = e.media
     media.container_width = st.resolved[id].cw
@@ -166,7 +166,7 @@ priv fn sampled(e: Engine, d: dom.Document, n: base.NodeId, st: Styles, id: u32,
     let u = Units { media, rem, em: t.size.to_f64(), lh: line_px(t).to_f64(), percent: -1.0, vertical: !(t.writing_mode is .HorizontalTb) }
     let out: Vec<Field> = []
     let vars: Vec<(str, str)> = []
-    for s in list {
+    for s in animations {
         let stops: Map<u16, Vec<Stop>> = Map.new()
         let order: Vec<u16> = []
         let custom: Map<str, Vec<(f64, str)>> = Map.new()
@@ -196,7 +196,7 @@ priv fn sampled(e: Engine, d: dom.Document, n: base.NodeId, st: Styles, id: u32,
             let have = false
             for f in out { if f.id == p { under = f.v.clone(); have = true } }
             if !have { under = computed_value(st, id, p) }
-            if list[0].offset > 0.0 { let _ = try list.insert(0, Stop { offset: 0.0, frame: std.u64.MAX, composite: 0, v: under.clone(), neutral: true }) }
+            if list[0].offset > 0.0 { if (try list.insert(0, Stop { offset: 0.0, frame: std.u64.MAX, composite: 0, v: under.clone(), neutral: true })).is_err() { continue } }
             if list[list.len() - 1].offset < 1.0 { list.push(Stop { offset: 1.0, frame: std.u64.MAX, composite: 0, v: under.clone(), neutral: true }) }
             let v = at_progress(p, s, list, under)
             let done = false

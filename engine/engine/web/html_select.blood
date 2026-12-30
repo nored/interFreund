@@ -98,7 +98,15 @@ priv fn select_only(mut d: dom.Document, owner: base.NodeId, which: base.NodeId)
     sync_choice(mut d, owner, false)
 }
 
-pub fn Option_new(mut d: dom.Document, text: str, value: Option<str>, default_selected: bool, selected: bool) -> base.NodeId {
+@derive(Copy)
+pub struct OptionSelection {
+    pub default_selected: bool
+    pub selected: bool
+}
+
+pub fn Option_new(mut d: dom.Document, text: str, value: Option<str>, selection: OptionSelection) -> base.NodeId {
+    let default_selected = selection.default_selected
+    let selected = selection.selected
     let n = d.create_element("option")
     html_text(mut d, n, text)
     if value is .Some(s) { d.set_attr(n, base.atom.VALUE, s) }

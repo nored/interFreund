@@ -14,9 +14,12 @@ pub struct SVGLength {
     priv spec: f32 = 0.0
 }
 pub fn SVGLength.trace(l: SVGLength, mut m: Trace) { m.value(l.list) }
+@derive(Copy)
 pub struct SVGNumber { priv v: f32 = 0.0, priv list: js.Value = js.UNDEFINED }
 pub fn SVGNumber.trace(l: SVGNumber, mut m: Trace) { m.value(l.list) }
+@derive(Copy)
 pub struct SVGAngle { priv n: base.NodeId = base.NO_NODE, priv unit: u16 = 1, priv spec: f32 = 0.0 }
+@derive(Copy)
 pub struct SVGPreserveAspectRatio { priv n: base.NodeId = base.NO_NODE }
 
 priv fn animated_base(mut rt: js.Runtime, this: Handle) -> js.Value {

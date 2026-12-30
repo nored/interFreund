@@ -28,6 +28,7 @@ pub fn CSSVariableReferenceValue.trace(s: CSSVariableReferenceValue, mut m: Trac
 /// `parts` in the order of the constructor; a matrix component has its `DOMMatrix`.
 pub struct CSSTransformComponent { pub parts: Vec<js.Value> = [], pub flat: bool = true }
 pub fn CSSTransformComponent.trace(s: CSSTransformComponent, mut m: Trace) { for v in s.parts { m.value(v) } }
+@derive(Copy)
 pub struct StylePropertyMapReadOnly { pub style: js.Value = js.UNDEFINED }
 pub fn StylePropertyMapReadOnly.trace(s: StylePropertyMapReadOnly, mut m: Trace) { m.value(s.style) }
 

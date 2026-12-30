@@ -251,7 +251,7 @@ priv fn number_digits(doc: dom.Document, n: base.NodeId) -> f32 {
     let after: f32 = 0.0
     for name in [base.atom.MIN,base.atom.MAX,base.atom.STEP] {
         let text: view str = (doc.attr(n,name) ?? "").trim_view()
-        let v = std.num.parse_f64(text) catch { _ => return 0.0 }
+        let v = std.num.parse_f64(text) ?? return 0.0
         if !v.is_finite() { return 0.0 }
         let point = text.find(".") ?? text.len()
         before = fmax(before,point.to_f32())

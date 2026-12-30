@@ -2,6 +2,7 @@
 /// borrow a continuation byte from the next section or function.
 namespace js.wasm
 
+@derive(Copy)
 pub struct Bad {}
 priv const NONE: u32 = 0xffffffff
 priv const I32: u8 = 127

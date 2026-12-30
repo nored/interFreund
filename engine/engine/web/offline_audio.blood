@@ -19,6 +19,7 @@ pub struct OfflineAudioContext {
     pub sources: Vec<(Handle, js.Value)> = []
     pub rendered: bool = false
 }
+@derive(Copy)
 pub struct AudioDestinationNode { pub owner: js.Value = js.UNDEFINED }
 pub struct AudioBufferSourceNode {
     pub context: Handle = NO_HANDLE
@@ -197,7 +198,7 @@ priv fn render_pcm(mut rt: js.Runtime, this: Handle) -> Handle fails { js.Throw 
     out
 }
 
-pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+pub fn OfflineAudioContext_start_rendering(mut rt: js.Runtime, this: Handle) -> js.Value {
     let p = rt.new_promise()
     if rt.host.slots.offline_audio_context.at[this.ix].rendered {
         let e = dom_error(mut rt, "InvalidStateError", "Rendering has already started")

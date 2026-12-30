@@ -238,7 +238,7 @@ priv fn split(mut l: Vec<Vert>, c: Curve, a: f32, b: f32, ta: base.Point, limit:
 }
 
 /// Strokes the collected subpath and empties it.
-fn Pen.finish(mut pen: Pen, mut l: Vec<Vert>, mut piece: Vec<Vert>, dash: Vec<f32>, offset: f32, closed: bool, drawn: bool, x: f32, y: f32) {
+priv fn Pen.finish(mut pen: Pen, mut l: Vec<Vert>, mut piece: Vec<Vert>, dash: Vec<f32>, offset: f32, closed: bool, drawn: bool, x: f32, y: f32) {
     if l.len() < 2 {
         l.clear()
         // Segments without length left no vertices. Don't drop zero-length

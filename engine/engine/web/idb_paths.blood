@@ -61,6 +61,7 @@ priv fn idb_key_copy(mut rt: js.Runtime, key: js.Value) -> js.Value fails { js.T
     clone_value(mut rt, key)?
 }
 
+@derive(Copy)
 pub struct IDBRecord {
     priv key: js.Value = js.UNDEFINED
     priv primary: js.Value = js.UNDEFINED

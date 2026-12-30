@@ -8,6 +8,7 @@ pub struct ScreenState {
     /// Requests and exits that wait for their turn.
     priv asked: Vec<ScreenAsk> = []
 }
+@derive(Copy)
 priv struct ScreenAsk { node: base.NodeId, promise: Option<js.Root>, prefixed: bool, enter: bool }
 
 /// The shown fullscreen element. An element that left the document isn't it any more.
@@ -86,7 +87,7 @@ priv fn screen_event(mut rt: js.Runtime, n: base.NodeId, prefixed: bool, name: s
 }
 /// One turn: `win_run_job` 25.
 priv fn screen_turn(mut rt: js.Runtime) {
-    let ask = rt.host.html_api.screen.asked.remove(0) catch { _ => return }
+    let ask = rt.host.html_api.screen.asked.remove(0) ?? return
     let promise = if ask.promise is .Some(r) { let p = rt.rooted(r); rt.unroot(r); p } else { js.UNDEFINED }
     if !ask.enter {
         let n = leave_fullscreen(mut rt.host)

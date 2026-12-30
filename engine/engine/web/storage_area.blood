@@ -3,6 +3,7 @@ namespace web
 priv const STORAGE_BYTES: u64 = 5 * 1024 * 1024
 
 /// One area per origin and kind. Never persist data in a process-wide cache.
+@derive(Copy)
 pub struct Storage { pub area: u32 = 0 }
 priv struct StorageData {
     /// Upper bound on the prefix containing front-confirmed insertions.
@@ -23,7 +24,7 @@ priv fn storage_area(mut rt: js.Runtime, session: bool) -> Handle fails { js.Thr
     if rt.host.platform.realm.stores.lookup(index) is .Some(h) { return h }
     if index == rt.host.platform.areas.len() {
         let file = if session { "" } else { storage_file(rt.host.platform.session_name, origin) }
-        let data = storage_load(mut rt.host, file)
+        let data = storage_load(mut rt.host, file) ?? fail win_error(mut rt, "UnknownError", "Could not read local storage")
         rt.host.platform.areas.push(StorageArea { origin: move origin, session, file: move file, data: move data })
     }
     let slot = add_storage(mut rt, Storage { area: index })
@@ -56,7 +57,7 @@ pub fn Storage_set_item(mut rt: js.Runtime, this: Handle, k: js.Value, v: js.Val
 }
 pub fn Storage_remove_item(mut rt: js.Runtime, this: Handle, k: js.Value) fails { js.Throw } {
     let key = storage_text(mut rt, k)?
-    Storage_named_delete(mut rt, this, key)
+    if !delete_storage_key(mut rt,this,key) { fail win_error(mut rt,"UnknownError","Could not delete stored item") }
 }
 pub fn Storage_named_keys(rt: js.Runtime, this: Handle) -> Vec<str> { rt.host.platform.areas[rt.host.slots.storage.at[this.ix].area].data.items.keys() }
 
@@ -65,6 +66,30 @@ priv fn storage_size(s: str) -> u64 {
     let size: u64 = 0
     for ch in s.chars() { size += if ch >= 65536 { 4 } else { 2 } }
     size
+}
+
+/// localStorage has a synchronous API. Write the new image before making
+/// the mutation visible to other documents. Session storage stays in RAM.
+priv fn commit_area(mut h:Host, index:u32, key:Option<str>, value:Option<str>) -> bool {
+    let a: view StorageArea = h.platform.areas[index]
+    if a.session || a.file.is_empty() { return true }
+    let file = a.file.clone()
+    let words:Vec<str> = []
+    if key is .Some(name) {
+        let found = false
+        for k in a.data.items.keys_view() {
+            if k == name {
+                found = true
+                if value is .Some(v) { words.push(k.clone()); words.push(v.clone()) }
+            } else {
+                let v = a.data.items.get_view(k) ?? return false
+                words.push(k.clone())
+                words.push(v.to_owned())
+            }
+        }
+        if !found && value is .Some(v) { words.push(name.clone()); words.push(v.clone()) }
+    }
+    profile_write(mut h,file,std.bytes.of_str(std.json.encode(words)),[])
 }
 
 pub fn Storage_named_set(mut rt: js.Runtime, this: Handle, key: str, v: js.Value) fails { js.Throw } {
@@ -77,25 +102,38 @@ pub fn Storage_named_set(mut rt: js.Runtime, this: Handle, key: str, v: js.Value
     used += storage_size(value)
     if used > STORAGE_BYTES { fail win_error(mut rt, "QuotaExceededError", "Storage quota exceeded") }
     let index = rt.host.slots.storage.at[this.ix].area
+    if !commit_area(mut rt.host,index,.Some(base.own(key)),.Some(value.clone())) {
+        fail win_error(mut rt,"UnknownError","Could not commit local storage")
+    }
     if rt.host.documents() > 1 || rt.host.platform.observe_storage || rt.host.tools.on {
         let old = rt.host.platform.areas[index].data.items.lookup(key)
         storage_changed(mut rt.host, index, .Some(base.own(key)), old, .Some(value.clone()))
-    } else { storage_dirty(mut rt.host, index) }
+    }
+    rt.host.platform.areas[index].dirty = false
     rt.host.platform.areas[index].data.items.insert(base.own(key), move value)
     rt.host.platform.areas[rt.host.slots.storage.at[this.ix].area].data.bytes = used
 }
 pub fn Storage_named_delete(mut rt: js.Runtime, this: Handle, key: str) {
-    if rt.host.platform.areas[rt.host.slots.storage.at[this.ix].area].data.items.shift_remove(key) is .Some(old) {
-        rt.host.platform.areas[rt.host.slots.storage.at[this.ix].area].data.bytes -= storage_size(key) + storage_size(old)
-        let index = rt.host.slots.storage.at[this.ix].area
+    if !delete_storage_key(mut rt,this,key) { rt.host.note("Could not delete stored item") }
+}
+priv fn delete_storage_key(mut rt:js.Runtime, this:Handle, key:str) -> bool {
+    let index = rt.host.slots.storage.at[this.ix].area
+    if !rt.host.platform.areas[index].data.items.contains(key) { return true }
+    if !commit_area(mut rt.host,index,.Some(base.own(key)),.None) { return false }
+    if rt.host.platform.areas[index].data.items.shift_remove(key) is .Some(old) {
+        rt.host.platform.areas[index].data.bytes -= storage_size(key) + storage_size(old)
         storage_changed(mut rt.host, index, .Some(base.own(key)), .Some(old.clone()), .None)
+        rt.host.platform.areas[index].dirty = false
     }
+    true
 }
 pub fn Storage_clear(mut rt: js.Runtime, this: Handle) {
     let index = rt.host.slots.storage.at[this.ix].area
     if rt.host.platform.areas[index].data.items.is_empty() { return }
+    if !commit_area(mut rt.host,index,.None,.None) { rt.host.note("Could not clear local storage"); return }
     rt.host.platform.areas[index].data = StorageData {}
     storage_changed(mut rt.host, index, .None, .None, .None)
+    rt.host.platform.areas[index].dirty = false
 }
 
 /// Mark the area for optional profile persistence.

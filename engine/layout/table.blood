@@ -71,7 +71,10 @@ priv fn table_parts(c:Ctx,b:u32) -> Table {
                 let cols = std.num.min(c.t.boxes[x].col_span,TRACK_LIMIT - col)
                 let rows = std.num.min(c.t.boxes[x].row_span,end - i)
                 t.cells.push(Cell { b:x,col,row:i,cols,rows })
-                while busy.len() < col + cols { busy.push(0) }
+                if busy.len() < (col + cols).to_u64() {
+                    busy.reserve((col + cols).to_u64() - busy.len())
+                    while busy.len() < col + cols { busy.push(0) }
+                }
                 for j in col..col + cols { busy[j] = i + rows }
                 col += cols
             }
@@ -276,8 +279,8 @@ priv struct RowGroup { i:u64, end:u64, size:f32, share:f32, body:bool, fixed:boo
 
 /// Give `free` more to the groups of rows of a table with `whole` for all of them: first to those that ask for
 /// a share of it, then to its bodies rather than its head and foot, and to those without a height of their own.
-priv fn grow_groups(mut groups:Vec<RowGroup>,free:f32,whole:f32) {
-    let free = free
+priv fn grow_groups(mut groups:Vec<RowGroup>,available:f32,whole:f32) {
+    let free = available
     let asked:f32 = 0.0
     for g in groups { asked += fmax(g.share * whole - g.size,0.0) }
     if asked > 0.0 {
@@ -299,11 +302,11 @@ priv fn grow_groups(mut groups:Vec<RowGroup>,free:f32,whole:f32) {
 priv fn group_rank(g:RowGroup) -> u32 { (if g.body { 0 } else { 2 }) + (if g.fixed || g.share > 0.0 { 1 } else { 0 }) }
 
 /// `floor` is the least height, from `min-height`.
-pub fn Ctx.layout_table(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,floor:f32) -> f32 {
+pub fn Ctx.layout_table(mut c:Ctx,b:u32,w:f32,initial_h:f32,ph:f32,floor:f32) -> f32 {
     let prior = c.measured_tables.remove(b)
     let measured = prior.is_some()
     let t = if move prior is .Some(grid) { move grid } else { table_parts(c,b) }
-    if !(c.tx(b).mode is .HorizontalTb) { return vertical_table(mut c,b,t,w,h) }
+    if !(c.tx(b).mode is .HorizontalTb) { return vertical_table(mut c,b,t,w,initial_h) }
     let fixed = c.st(b).table_fixed && !(c.st(b).width is .Auto | .MaxContent | .FitContent)
     // Percentage tracks refer to the assignable width, excluding all gutters.
     if !measured { collect_columns(mut c,mut t,fixed) }
@@ -363,7 +366,7 @@ pub fn Ctx.layout_table(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,floor:f32) -> f32 {
     }
     // A height that a flex or grid container gives covers the captions too;
     // one from the page's own style is the grid's alone.
-    let h = h
+    let h = initial_h
     if h > 0.0 && c.st(b).height is .Auto && !t.captions.is_empty() {
         let start = c.top_edge(b)
         let above = captions(mut c,t,b,w,start,false) - start

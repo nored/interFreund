@@ -27,15 +27,17 @@ priv fn input_line(mut h: Host, n: base.NodeId, x: Option<f32>) -> u32 {
     while start < end {
         let stop = value.floor_char_boundary(std.num.min(start + 4096, value.len()))
         let run = h.db.shape(value[start..stop], face, opts)
-        if x is .Some(pos) && width + run.width >= pos {
-            for g in run.glyphs {
-                if width + g.advance * 0.5 > pos {
-                    let k = value.floor_char_boundary(std.num.min(stop, start + g.cluster.to_u64()))
-                    return html_units(value[..k])
+        if x is .Some(pos) {
+            if width + run.width >= pos {
+                for g in run.glyphs {
+                    if width + g.advance * 0.5 > pos {
+                        let k = value.floor_char_boundary(std.num.min(stop, start + g.cluster.to_u64()))
+                        return html_units(value[..k])
+                    }
+                    width += g.advance
                 }
-                width += g.advance
+                return html_units(value[..stop])
             }
-            return html_units(value[..stop])
         }
         width += run.width
         start = stop

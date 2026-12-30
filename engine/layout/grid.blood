@@ -9,7 +9,7 @@ const TRACK_LIMIT:u32 = 1024
 priv const NO_SHARE:f32 = 1.0e-6
 priv fn share_of(t:Track) -> f32 { if t.fraction <= NO_SHARE { 0.0 } else { t.fraction } }
 
-@derive(Copy)
+
 priv struct Track {
     size:f32 = 0.0
     ceiling:f32 = std.f32.INFINITY
@@ -195,8 +195,8 @@ priv fn line_number(c:Ctx,id:u32,names:Vec<Vec<base.Atom>>,line:css.GridLine,n:u
         .Line(i) if i < 0 => std.num.max(0i64,n.to_i64() + 1 + i.to_i64()).to_u32()
         .Named { name,nth } if id != NONE => {
             let alias = if nth == 1 { c.grid_alias.get((name,end)) ?? base.NO_ATOM } else { base.NO_ATOM }
-            let line = named_line(c.grids[id],names,name,nth,col,end,alias)
-            if nth == 1 { std.num.min(line,edge_line(c,c.grids[id],names,name,col)) } else { line }
+            let resolved = named_line(c.grids[id],names,name,nth,col,end,alias)
+            if nth == 1 { std.num.min(resolved,edge_line(c,c.grids[id],names,name,col)) } else { resolved }
         }
         _ => NONE
     }
@@ -331,7 +331,10 @@ priv fn place_cells(mut g:Grid,columns:bool,dense:bool) {
             for v in y..bottom {
                 for u in x..right {
                     let k = v * TRACK_LIMIT + u
-                    while bits.len() <= k / 64 { bits.push(0) }
+                    if bits.len() < (k / 64).to_u64() + 1 {
+                        bits.reserve((k / 64).to_u64() + 1 - bits.len())
+                        while bits.len() <= k / 64 { bits.push(0) }
+                    }
                     bits[k / 64] |= 1u64 << (k % 64)
                 }
             }

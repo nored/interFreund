@@ -51,7 +51,7 @@ pub fn LockManager_request_2(mut rt: js.Runtime, name: str, options: LockOptions
         // Before everyone who waits.
         entry.held = true
         let id = entry.id
-        rt.host.platform.realm.locks.entries.insert(0, move entry) catch { _ => () }
+        rt.host.platform.realm.locks.entries.insert(0, move entry) ?? fail win_error(mut rt,"InvalidStateError","Lock queue unavailable")
         win_job(mut rt, 20, [js.Value.uint(id.to_u64())], 0)
         return promise
     }
@@ -82,7 +82,7 @@ priv fn lock_at(rt: js.Runtime, id: u32) -> Option<u64> { rt.host.platform.realm
 
 /// Take request `i` out. Gives its promise.
 priv fn drop_lock(mut rt: js.Runtime, i: u64) -> js.Value {
-    let e = rt.host.platform.realm.locks.entries.remove(i) catch { _ => return js.UNDEFINED }
+    let e = rt.host.platform.realm.locks.entries.remove(i) ?? return js.UNDEFINED
     let p = rt.rooted(e.promise)
     rt.unroot(e.promise)
     rt.unroot(e.callback)
@@ -96,7 +96,7 @@ priv fn steal_lock(mut rt: js.Runtime, name: str) {
     while i != 0 {
         i -= 1
         if !rt.host.platform.realm.locks.entries[i].held || rt.host.platform.realm.locks.entries[i].name != name { continue }
-        let e = rt.host.platform.realm.locks.entries.remove(i) catch { _ => return }
+        let e = rt.host.platform.realm.locks.entries.remove(i) ?? return
         rt.unroot(e.callback)
         rt.unroot(e.signal)
         broken.push(e.promise)

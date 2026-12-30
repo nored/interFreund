@@ -233,7 +233,10 @@ priv fn mip(mut t: Texture, mut bytes: u64, storage: bool, levels: u32) -> u32 {
                     }
                 }
             }
-            while at >= t.levels.len() { t.levels.push(Level {}) }
+            if t.levels.len() < (at).to_u64() + 1 {
+                t.levels.reserve((at).to_u64() + 1 - t.levels.len())
+                while at >= t.levels.len() { t.levels.push(Level {}) }
+            }
             bytes -= level_bytes(t.levels[at])
             t.levels[at] = move out
         }

@@ -64,6 +64,7 @@ pub fn InputEvent_get_target_ranges(mut rt: js.Runtime, this: Handle) -> js.Valu
 pub fn PointerEvent_get_predicted_events(mut rt: js.Runtime, this: Handle) -> js.Value { event_sequence(mut rt, this, "predictedEvents") }
 pub fn PointerEvent_get_coalesced_events(mut rt: js.Runtime, this: Handle) -> js.Value { event_sequence(mut rt, this, "coalescedEvents") }
 
+@derive(Copy)
 pub struct Touch { pub data: js.Value = js.NULL }
 pub fn Touch.trace(t: Touch, mut m: Trace) { m.value(t.data) }
 pub fn Touch_new(mut rt: js.Runtime, init: TouchInit) -> Handle {

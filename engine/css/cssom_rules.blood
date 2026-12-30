@@ -150,7 +150,7 @@ priv fn style_body(s: Src, start: u32, end: u32, parent: str, depth: u32, mut r:
     rule_list(s, start, end, parent, depth + 1, mut r.kids)
     if !r.kids.is_empty() && r.kids[0].name == "&" && parent == "style" {
         r.decls = std.mem.take(mut r.kids[0].decls)
-        let _ = try r.kids.remove(0)
+        let _ = r.kids.try_remove(0)
     }
 }
 priv fn selector_ok(text: str, nested: bool, prefixes: Map<str,str>) -> bool {
@@ -334,7 +334,7 @@ pub fn selector_text(s: Src, start: u32, stop: u32) -> str {
                 out.push(name)
                 out.push("(")
             }
-            .RPar => { let _ = try deep.pop(); out.push(")") }
+            .RPar => { let _ = deep.try_pop(); out.push(")") }
             .HashId | .Hash => { out.push("#"); push_ident(mut out, tok_text(s, i)) }
             _ => out.push(span_text(s, i, i + 1))
         }

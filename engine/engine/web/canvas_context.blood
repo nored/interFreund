@@ -21,7 +21,7 @@ priv fn make_room(mut list: Vec<DecodedPicture>, need: u64, budget: u64) {
         let oldest: u64 = 0
         for i in 1..list.len() { if list[i].used < list[oldest].used { oldest = i } }
         total -= list[oldest].bm.px.len()
-        let _ = try list.swap_remove(oldest)
+        if (try list.swap_remove(oldest)).is_err() { return }
     }
 }
 
@@ -215,7 +215,7 @@ pub fn HTMLCanvasElement_get_context(mut rt: js.Runtime, this: base.NodeId, name
         if bitmap != (r.cls == CLS_IMAGE_BITMAP_RENDERING_CONTEXT) { return js.NULL }
         return wrap(mut rt, r)
     }
-    let ctx = Drawing { settings: settings.clone() }
+    let ctx = Drawing { settings: settings }
     if bitmap { ctx.settings.color_type = .Unorm8 }
     let width = HTMLCanvasElement_width(rt.host.doc, this).to_u64()
     let height = HTMLCanvasElement_height(rt.host.doc, this).to_u64()
@@ -300,7 +300,7 @@ pub fn OffscreenCanvas_get_context(mut rt: js.Runtime, this: Handle, name: Offsc
         return old
     }
     let owner = wrap_offscreen_canvas(mut rt, this)
-    let ctx = Drawing { settings: settings.clone() }
+    let ctx = Drawing { settings: settings }
     if bitmap { ctx.settings.color_type = .Unorm8 }
     let width = OffscreenCanvas_width(rt, this)
     let height = OffscreenCanvas_height(rt, this)
@@ -321,7 +321,7 @@ pub fn OffscreenCanvas_get_context(mut rt: js.Runtime, this: Handle, name: Offsc
     obj
 }
 
-pub fn CanvasSettings_get_context_attributes(rt: js.Runtime, this: Ref) -> CanvasRenderingContext2DSettings { cv(rt, this).settings.clone() }
+pub fn CanvasSettings_get_context_attributes(rt: js.Runtime, this: Ref) -> CanvasRenderingContext2DSettings { cv(rt, this).settings }
 pub fn CanvasState_is_context_lost() -> bool { false }
 pub fn CanvasState_save(mut rt: js.Runtime, this: Ref) {
     edit_cv(mut rt.host.slots, this) { mut c =>

@@ -161,7 +161,7 @@ priv fn merge_at(mut rt: Runtime, mut t: Tim, mut a: Vec<Value>, i: u64) fails {
     let (from, la, _own) = t.runs[i]
     let (base, lb, border) = t.runs[i + 1]
     t.runs[i] = (from, la + lb, border)
-    let _ = t.runs.remove(i + 1) catch { _ => (0u64, 0u64, 0u64) }
+    let _ = t.runs.remove(i + 1) ?? fail rt.type_error("Missing sort run")
     // What is at its place already at either end stays out of it.
     let skip = gallop(mut rt, t.f, a, a[base], from, la, 0, false)?
     from += skip

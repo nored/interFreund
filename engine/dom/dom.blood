@@ -393,7 +393,7 @@ pub fn Document.remove_attr_in(mut d: Document, n: base.NodeId, name: base.Atom,
     for i in 0..d.nodes[n.ix].attrs.len() {
         if d.nodes[n.ix].attrs[i].name == name && d.nodes[n.ix].attrs[i].ns == ns && d.nodes[n.ix].attrs[i].uri == space.uri {
             let old = std.mem.take(mut d.nodes[n.ix].attrs[i].value)
-            let _ = try d.nodes[n.ix].attrs.remove(i)
+            let _ = d.nodes[n.ix].attrs.try_remove(i)
             if ns is .None { index_attr(mut d, n, name, "") }
             d.version += 1
             if name == base.atom.STYLE && ns is .None {

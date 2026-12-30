@@ -48,7 +48,7 @@ priv fn lend_peers(mut p: Page, ix: u32) -> bool {
     let count = p.runtimes.len_linear().to_u32()
     if count > 1 {
         if p.active.is_empty_linear() {
-            let .Ok(spare) = try js.Runtime.new() else { return false }
+            let spare = js.Runtime.new()
             p.active.push_linear(move spare)
         }
         frame_exchange(mut p.active[0], mut p.runtimes[ix])
@@ -119,7 +119,7 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     let id = rt.host.parked[target].view.scripts.realm
     let fresh = id == NO_SLOT
     if fresh {
-        let .Ok(child) = try js.Runtime.new() else { fail rt.range_error("Cannot initialize frame") }
+        let child = js.Runtime.new()
         id = rt.host.html_api.bridge.positions.len().to_u32()
         rt.host.html_api.bridge.positions.push(rt.peer_heaps.len_linear().to_u32())
         rt.peer_heaps.push_linear(move child)

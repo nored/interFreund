@@ -228,7 +228,7 @@ pub fn watch(mut rt: js.Runtime, kind: WatchKind, handle: Handle, on: bool) {
         if on { return }
         let keep = rt.host.cssom.watchers[i].keep
         rt.unroot(keep)
-        let _ = try rt.host.cssom.watchers.remove(i)
+        let _ = rt.host.cssom.watchers.try_remove(i)
         return
     }
     if !on { return }

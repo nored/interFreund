@@ -81,7 +81,7 @@ pub fn Styles.set_font_units(mut s: Styles, index: u64, zero: f32, ex: f32, cap:
     units.zero = zero
     units.ex = ex
     units.cap = cap
-    s.font_lengths[index].units = units
+    s.font_lengths[index].units = units.clone()
     let p = s.font_lengths[index].prop_id
     let v = computed_range(p, normalized(s.font_lengths[index].raw, units))
     let b = s.pool[id].clone()

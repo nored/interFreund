@@ -25,6 +25,7 @@ pub fn IntersectionObserver.trace(o: IntersectionObserver, mut m: Trace) {
     m.value(o.callback)
     for v in o.queue { m.value(v) }
 }
+@derive(Copy)
 pub struct IntersectionObserverEntry {
     pub time: f64 = 0.0
     pub root_bounds: js.Value = js.NULL

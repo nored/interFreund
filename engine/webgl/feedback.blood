@@ -3,7 +3,6 @@ namespace webgl
 /// Feedback is captured after vertex shading, before clipping. Stage the
 /// words until draw has finished reading vertex/index data. Validate every
 /// range before writing the first byte.
-@derive(Copy)
 priv struct Feedback {
     active: bool = false
     paused: bool = false
@@ -139,9 +138,10 @@ priv fn finish_feedback(mut g: Context, data: Stream, vertices: u32) -> bool {
             s.cursor[i] += len
         }
     }
+    let mode = s.mode
     g.streams[g.feedback] = s
     if g.counters.primitives != 0 {
-        let count = if s.mode == 4 { vertices/3 } else if s.mode == 1 { vertices/2 } else { vertices }
+        let count = if mode == 4 { vertices/3 } else if mode == 1 { vertices/2 } else { vertices }
         let q = g.counters.primitives
         g.counters.queries[q].count = g.counters.queries[q].count.wrapping_add(count)
     }

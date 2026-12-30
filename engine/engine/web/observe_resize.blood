@@ -8,6 +8,7 @@ pub struct ResizeObserver {
     priv targets: Vec<ResizeTarget> = []
 }
 pub fn ResizeObserver.trace(o: ResizeObserver, mut m: Trace) { m.value(o.callback) }
+@derive(Copy)
 pub struct ResizeObserverEntry {
     pub target: base.NodeId = base.NO_NODE
     pub rect: js.Value = js.UNDEFINED
@@ -21,6 +22,7 @@ pub fn ResizeObserverEntry.trace(e: ResizeObserverEntry, mut m: Trace) {
     m.value(e.content)
     m.value(e.device)
 }
+@derive(Copy)
 pub struct ResizeObserverSize { pub inline_size: f64 = 0.0, pub block_size: f64 = 0.0 }
 pub fn ResizeObserverSize_inline_size(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.resize_observer_size.at[this.ix].inline_size }
 pub fn ResizeObserverSize_block_size(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.resize_observer_size.at[this.ix].block_size }
@@ -51,6 +53,7 @@ pub fn ResizeObserver_disconnect(mut rt: js.Runtime, this: Handle) {
 }
 
 /// Content and border box of a target as the observer reports them, from the current layout.
+@derive(Copy)
 priv struct Measured { rect: base.Rect, border: base.Size, vertical: bool }
 priv fn measure(h: Host, n: base.NodeId) -> Measured {
     let none = Measured { rect: base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, border: base.Size { w: 0.0, h: 0.0 }, vertical: false }

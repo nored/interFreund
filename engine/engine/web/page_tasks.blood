@@ -44,6 +44,7 @@ pub enum Callback {
     Breach
 }
 
+@derive(Copy)
 priv struct Alarm {
     doc: u32
     kind: Callback
@@ -214,7 +215,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
         let creating = now()
         let index = p.runtimes.len_linear().to_u32()
         if !use_window_seed(mut p) {
-            let realm = js.Runtime.new() catch { std.sys.IoError { .. } => return false }
+            let realm = js.Runtime.new()
             p.runtimes.push_linear(move realm)
         }
         p.host.view.scripts.realm = index
@@ -506,4 +507,20 @@ pub fn Page.execute(mut p: Page, source: str) fails { LoadError } {
         if t >= p.action_deadline { fail late("navigation") }
         p.wait(.Load, std.num.min((p.action_deadline - t) / 1_000_000, 30_000))?
     }
+}
+
+pub fn Page.set_online(mut p: Page, online: bool) {
+    if p.host.tools.offline != online { return }
+    p.host.tools.offline = !online
+    p.host.io.offline = !online
+    if online {
+        for r in mut p.host.services.registrations { r.checked = 0 }
+    }
+    let back = p.host.at
+    for doc in 0u32..p.host.documents() {
+        p.host.enter(doc)
+        if p.host.view.retired || p.host.platform.realm.worker_cls != 0 { continue }
+        fire(mut p,if online { "online" } else { "offline" },base.NO_NODE)
+    }
+    p.host.enter(back)
 }

@@ -2,6 +2,7 @@
 /// observes the virtual user and display, including explicit CDP overrides.
 namespace web
 
+@derive(Copy)
 pub struct IdleDetector {
     priv signal:js.Value = js.UNDEFINED
     priv started:bool = false
@@ -51,7 +52,7 @@ priv fn detector_aborted(mut rt:js.Runtime,signal:js.Value) {
         let t = unwrap(rt,rt.rooted(r))
         if rt.host.slots.idle_detector.at[t.ix].signal != signal { continue }
         rt.host.slots.idle_detector.at[t.ix] = IdleDetector {}
-        let _ = try rt.host.platform.realm.detectors.remove(i)
+        let _ = rt.host.platform.realm.detectors.try_remove(i)
         rt.unroot(r)
     }
 }

@@ -46,7 +46,7 @@ priv fn copy_document(move source: Host, move heap: js.Runtime, since: u64, move
     host.doc = source.doc.clone()
     host.network = source.network.clone()
     host.services = source.services.clone()
-    host.work = source.work.clone()
+    host.work = source.work
     host.canvases = source.canvases.clone()
     host.platform = source.platform.clone()
     host.html_api = source.html_api.clone()
@@ -109,9 +109,9 @@ pub fn Page.drop_checkpoint(mut p: Page) {
 pub fn Page.save_checkpoint(mut p: Page) -> bool {
     if !p.checkpoint_ready() { return false }
     p.drop_checkpoint()
-    let a = Host.offline() ?? return false
-    let b = Host.offline() catch { _ => { a.close(); return false } }
-    let dummy = Host.offline() catch { _ => { a.close(); b.close(); return false } }
+    let a = Host.offline()
+    let b = Host.offline()
+    let dummy = Host.offline()
     let heaps = Vec.new_linear<js.Runtime>()
     frame_exchange(mut heaps, mut p.runtimes)
     let .Ok(rt) = move (try heaps.pop_linear()) else {
@@ -144,8 +144,8 @@ pub fn Page.checkpoint_options_changed(p: Page) -> bool {
 
 pub fn Page.restore_checkpoint(mut p: Page) -> bool {
     if p.saved.is_empty_linear() || p.checkpoint_database_changed() || p.checkpoint_options_changed() || !p.checkpoint_ready() { return false }
-    let a = Host.offline() ?? return false
-    let b = Host.offline() catch { _ => { a.close(); return false } }
+    let a = Host.offline()
+    let b = Host.offline()
     let images = Vec.new_linear<Frozen>()
     frame_exchange(mut images, mut p.saved)
     let .Ok(saved) = move (try images.pop_linear()) else {

@@ -1,8 +1,7 @@
-/// The part of a computed style layout reads, copied once per distinct style into a small `Copy`
-/// record, and the working state of one layout run.
+/// Layout stores one record per distinct computed style and the working state of one layout run.
 namespace layout
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct LStyle {
     /// Start and end trim bits, plus the metric to use at each edge.
     pub trim:u8 = 0
@@ -77,7 +76,7 @@ pub struct LStyle {
 }
 
 /// Text properties of one `css.TextStyle`, with its font already looked up.
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct TStyle {
     pub ready: bool = false
     pub face: fonts.FaceId = fonts.FaceId { ix: 0 }
@@ -183,7 +182,6 @@ pub struct Cached {
 pub struct Remembered { pub size: Cached, pub next: u32 }
 
 /// Layout's own state for a box, beside its public `LBox`.
-@derive(Copy)
 pub struct Work {
     pub ls: u32
     pub flags: u32 = 0
@@ -490,7 +488,7 @@ priv fn resolve_edges(c: Ctx, l: LStyle, whole: f32) -> (base.Edges,base.Edges) 
     for k in 0..4 {
         m[k] = match l.margin[k] {
             .Auto => 0.0
-            .Len(l) => sane(c.len(l, whole))
+            .Len(length) => sane(c.len(length, whole))
         }
         // Resolve physical edges in fixed point before they accumulate.
         let units = m[k] * 64.0

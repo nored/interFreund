@@ -10,9 +10,5 @@
 // Weston, the system trust store and /etc/localtime come from the host.
 Workspace {
     toolchain: "0.0.21"
-    members: ["display", "renderer", "engine/*"]
-    grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-    ]
+    members: ["display", "renderer", "engine/*", "vendor/*"]
 }

@@ -99,7 +99,9 @@ pub fn Event_set_return_value(mut rt: js.Runtime, this: Handle, v: bool) {
     if !v { Event_prevent_default(mut rt, this) }
 }
 
-pub fn Event_init_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool) {
+pub fn Event_init_event(mut rt: js.Runtime, this: Handle, name: str, init: EventInit) {
+    let bubbles = init.bubbles
+    let cancelable = init.cancelable
     if rt.host.slots.event.at[this.ix].dispatching { return }
     let i = this.ix
     rt.host.slots.event.at[i].name = base.own(name)
@@ -113,8 +115,8 @@ pub fn Event_init_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bo
     rt.host.slots.event.at[i].target = js.NULL
 }
 
-pub fn CustomEvent_init_custom_event(mut rt: js.Runtime, this: Handle, name: str, bubbles: bool, cancelable: bool, detail: js.Value) {
+pub fn CustomEvent_init_custom_event(mut rt: js.Runtime, this: Handle, name: str, init: EventInit, detail: js.Value) {
     if rt.host.slots.event.at[this.ix].dispatching { return }
-    Event_init_event(mut rt, this, name, bubbles, cancelable)
+    Event_init_event(mut rt, this, name, init)
     event_field(mut rt, this, "detail", detail)
 }

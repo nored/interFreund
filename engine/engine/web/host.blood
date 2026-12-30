@@ -93,6 +93,7 @@ pub struct PageOptions {
 pub enum Phase { Empty, Requested, Loading, Interactive, Complete, Failed }
 
 /// Work done for the page so far, for `Performance.getMetrics`. Times in ns.
+@derive(Copy)
 pub struct WorkCount {
     pub layouts: u64 = 0, pub layout_ns: u64 = 0, pub styles: u64 = 0, pub style_ns: u64 = 0
     pub script_ns: u64 = 0, pub task_ns: u64 = 0
@@ -366,6 +367,7 @@ pub struct ImageUse {
 pub enum Shape { Html, Xml, Svg, Image, Text }
 
 /// What a request is for.
+@derive(Copy)
 pub enum Load {
     Document
     Sheet(u32)

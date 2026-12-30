@@ -62,10 +62,9 @@ priv fn pass_block(mut cache: VarCache, st: Styles, d: dom.Document, n: base.Nod
         if decl.important != important { continue }
         if phase == 0 {
             if decl.id != 0 { continue }
-            let blocked = false
-            for lock in w.reverted_names {
-                if lock.0 == rule_id && lock.1 == decl.name { blocked = true; break }
-            }
+            let blocked = for lock in w.reverted_names {
+                if lock.0 == rule_id && lock.1 == decl.name { break true }
+            } else { false }
             for lock in w.rollback {
                 if lock.0 == decl.name && lock.1 == origin && (lock.2 == 0 || lock.2 == layer_id) { blocked = true; break }
             }

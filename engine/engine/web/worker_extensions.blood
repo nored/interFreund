@@ -60,7 +60,7 @@ priv fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool {
         let r = rt.host.platform.realm.addon_clicks[i]
         if rt.rooted(r) != item { continue }
         if op == 3 { rt.ret = js.TRUE }
-        if op == 2 { let _ = try rt.host.platform.realm.addon_clicks.remove(i); rt.unroot(r) }
+        if op == 2 { let _ = rt.host.platform.realm.addon_clicks.try_remove(i); rt.unroot(r) }
         return true
     }
     if op == 3 { rt.ret = js.FALSE }

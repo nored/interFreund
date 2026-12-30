@@ -171,7 +171,7 @@ pub fn call_url(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let r = web.URLSearchParams_to_string(rt, this)
                 rt.ret = web.bind.text(mut rt, r)
             }
-            60 => url_60(mut rt, a)?
+            60 => url_60(mut rt, a)
             _ => web.bind.missing(mut rt)?
         }
         true
@@ -459,7 +459,7 @@ priv fn url_57(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of URLSearchParams
 @inline(never)
-priv fn url_60(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn url_60(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.URLSearchParams_pair_at(rt, this, i)

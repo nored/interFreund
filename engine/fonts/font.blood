@@ -1,7 +1,7 @@
 /// One parsed font: where its tables are, characters to glyphs, advances and metrics.
 namespace fonts
 
-@derive(Copy)
+
 priv struct Tables {
     cmap: Tab = Tab {}, head: Tab = Tab {}, hhea: Tab = Tab {}, hmtx: Tab = Tab {}, maxp: Tab = Tab {}
     os2: Tab = Tab {}, name: Tab = Tab {}, post: Tab = Tab {}, loca: Tab = Tab {}, glyf: Tab = Tab {}
@@ -131,7 +131,7 @@ priv fn read_tables(d: [u8], base: u64, gap: IndexGap = IndexGap {}) -> Tables {
 priv fn font_header(d: [u8], base: u64, gap: IndexGap = IndexGap {}) -> Font {
     let f = Font {}
     let t = read_tables(d, base, gap)
-    f.tabs = t
+    f.tabs = t.clone()
     if !has(t.cmap) && !has(t.head) { return f }
     let upem = if has(t.head) { rd16(d, t.head.at + 18) } else { 1000 }
     f.upem = if upem == 0 { 1000 } else { upem }

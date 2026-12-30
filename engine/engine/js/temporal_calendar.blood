@@ -46,7 +46,7 @@ priv struct TpYear {
     serial: i64, count: i64 = 12, leap: i64 = 0, lengths: i64 = 0
 }
 
-@derive(Copy)
+
 priv struct TpDate { year: TpYear, m: i64, d: i64 }
 
 priv fn tp_hebrew_months(y: i64) -> i64 { tp_floor(235 * y - 234, 19) }

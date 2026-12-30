@@ -81,10 +81,9 @@ priv fn pop_attribute(mut h: Host, n: base.NodeId, name: base.Atom) {
     refs_changed(mut h, n, name)
     if h.doc.at(n).flags & dom.F_POPOVER_OPEN != 0 && h.doc.atoms.text(name) == "popover" {
         let kind = pop_kind(h.doc, n)
-        let changed = false
-        for e in h.html_api.popovers {
-            if e.doc == h.at && e.node == n && e.kind != kind { changed = true; break }
-        }
+        let changed = for e in h.html_api.popovers {
+            if e.doc == h.at && e.node == n && e.kind != kind { break true }
+        } else { false }
         if changed {
             pop_unlist(mut h, n)
             queue_toggle(mut h, n, false, base.NO_NODE)

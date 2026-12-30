@@ -299,20 +299,20 @@ pub fn FontDb.synth(db: FontDb, f: FaceId) -> (bool, bool) {
 /// Vertical metrics, rounded the way Chrome rounds them on Linux with subpixel positioning:
 /// ascent and descent round independently. Moving a pixel from ascent to
 /// descent preserves line height but moves every glyph off its baseline.
-pub fn FontDb.metrics(mut db: FontDb, f: FaceId, size: f32) -> Metrics {
+pub fn FontDb.metrics(mut db: FontDb, f: FaceId, font_size: f32) -> Metrics {
     let i = f.ix.to_u64()
     if i >= db.faces.len() {
         return Metrics {
-            ascent: std.f32.round(size * 0.8), descent: std.f32.round(size * 0.2), line_gap: 0.0, x_height: size * 0.5
-            cap_height: size * 0.7, zero_advance: size * 0.5, underline_offset: size * 0.1
-            underline_thickness: size / 20.0, strike_offset: size * 0.25
+            ascent: std.f32.round(font_size * 0.8), descent: std.f32.round(font_size * 0.2), line_gap: 0.0, x_height: font_size * 0.5
+            cap_height: font_size * 0.7, zero_advance: font_size * 0.5, underline_offset: font_size * 0.1
+            underline_thickness: font_size / 20.0, strike_offset: font_size * 0.25
         }
     }
     let ok = db_ready(mut db, f)
     let face = db.faces[i]
     let info = db.entries[face.entry.to_u64()].info
     let um = if ok { face.font.um } else { info.um }
-    let size = size * face.size_adjust
+    let size = font_size * face.size_adjust
     let k = size / info.upem.to_f32()
     let a = if face.ascent_override >= 0.0 { face.ascent_override * size } else { um.ascent.to_f32() * k }
     let d = if face.descent_override >= 0.0 { face.descent_override * size } else { 0.0 - um.descent.to_f32() * k }

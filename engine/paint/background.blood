@@ -2,7 +2,6 @@
 namespace paint
 
 /// The box a background is painted into: a border box, its edges, and its rounded shape.
-@derive(Copy)
 priv struct BgBox { r: base.Rect, border: base.Edges, padding: base.Edges, shape: RBox }
 
 priv fn bg_area(b:BgBox, which:css.BoxArea) -> RBox { b.area(which) }

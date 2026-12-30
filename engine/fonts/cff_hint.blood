@@ -244,8 +244,8 @@ priv fn insert_stem(h: Hinter, mut edges: Vec<HintEdge>, low: HintEdge, high: Hi
     }
     if at > 0 && first.ds < edges[at - 1].ds { return }
     if at < edges.len() && (if pair { second.ds } else { first.ds }) > edges[at].ds { return }
-    let _ = try edges.insert(at, first)
-    if pair { let _ = try edges.insert(at + 1, second) }
+    if (try edges.insert(at, first)).is_err() { return }
+    if pair { if (try edges.insert(at + 1, second)).is_err() { return } }
 }
 
 priv fn room(edges: Vec<HintEdge>, j: u64, up: i64) -> bool { j + 1 >= edges.len() || edges[j + 1].ds >= edges[j].ds + up + HALF }

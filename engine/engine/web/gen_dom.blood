@@ -1330,9 +1330,8 @@ priv fn dom_86(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn dom_87(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_NODE, web.CLS_NODE_END)?
     let ce = web.bind.ce_enter(mut rt)
-    let r = try web.Node_normalize(mut rt, this)
+    web.Node_normalize(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
-    r?
     rt.ret = js.UNDEFINED
 }
 
@@ -1525,7 +1524,7 @@ priv fn dom_119(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "CharacterData.appendData")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
-    web.CharacterData_append_data(mut rt, this, x0)?
+    web.CharacterData_append_data(mut rt, this, x0)
     rt.ret = js.UNDEFINED
 }
 

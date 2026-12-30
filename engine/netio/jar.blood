@@ -5,9 +5,34 @@ pub enum CookieFrom { Http, Script }
 
 /// Creation order is stable across replacement. The bounded vector also gives us ordered
 /// export without maintaining a second index.
-pub struct Jar { priv list: Vec<Cookie> }
+pub struct Jar { priv list: Vec<Cookie>, priv dirty: bool = false, priv writable: bool = true }
 pub fn Jar.new() -> Jar { Jar { list: [] } }
-pub fn Jar.clear(mut jar: Jar) { jar.list.clear() }
+pub fn Jar.clear(mut jar: Jar) { jar.list.clear(); jar.dirty = true }
+
+priv fn profile_jar(config: Config, now: i64) -> Jar needs { std.sys.Fs } {
+    let jar = Jar.new()
+    if !config.persist_cookies { return jar }
+    jar.writable = false
+    let bytes = read_profile(config, "cookies.json") ?? return jar
+    if bytes.is_empty() { return Jar.new() }
+    let list = std.json.decode_bytes<Vec<Cookie>>(bytes) ?? return jar
+    if list.len() > 3000 { return jar }
+    for c in move list {
+        if c.expires.is_some() && !stale(c, now) { jar.put(move c, now) }
+    }
+    jar.dirty = false
+    jar.writable = true
+    jar
+}
+
+priv fn save_jar(mut jar: Jar, config: Config, now: i64) needs { std.sys.Fs } {
+    if !jar.writable { return }
+    let list: Vec<Cookie> = []
+    for c in jar.list {
+        if c.expires.is_some() && !stale(c, now) { list.push(c.clone()) }
+    }
+    if store_profile(config, "cookies.json", std.json.encode(list)) { jar.dirty = false }
+}
 
 /// Ports are not part of a schemeful site. Opaque contexts cannot access
 /// the partitioned jar.
@@ -60,15 +85,18 @@ pub fn Jar.put(mut jar: Jar, move c: Cookie, now: i64) {
     for i in 0..jar.list.len() {
         if jar.list[i].domain != c.domain || jar.list[i].partition != c.partition || jar.list[i].cross_site_ancestor != c.cross_site_ancestor { continue }
         if jar.list[i].name == c.name && jar.list[i].path == c.path && jar.list[i].host_only == c.host_only {
-            if stale(c, now) { let _ = try jar.list.remove(i) } else { jar.list[i] = move c }
+            if jar.list[i] == c { return }
+            if c.expires.is_some() || jar.list[i].expires.is_some() { jar.dirty = true }
+            if stale(c, now) { let _ = jar.list.try_remove(i) } else { jar.list[i] = move c }
             return
         }
         count += 1
         if first > i { first = i }
     }
     if stale(c, now) { return }
-    if count >= 180 { let _ = try jar.list.remove(first) }
-    if jar.list.len() >= 3000 { let _ = try jar.list.remove(0) }
+    if c.expires.is_some() || count >= 180 || jar.list.len() >= 3000 { jar.dirty = true }
+    if count >= 180 { let _ = jar.list.try_remove(first) }
+    if jar.list.len() >= 3000 { let _ = jar.list.try_remove(0) }
     jar.list.push(move c)
 }
 
@@ -136,7 +164,15 @@ priv fn cookie_date(s: str) -> Option<i64> {
     .Some(std.time.days_from_civil(d) * 86400 + (h * 3600 + m * 60 + sec).to_i64())
 }
 
-pub fn Jar.set_line(mut jar: Jar, u: std.url.Url, line: str, src: CookieFrom, rel: SiteRel, nav: bool, now: i64, top: str = "", ancestor: bool = false) {
+pub struct CookieContext {
+    pub nav: bool
+    pub top: str = ""
+    pub ancestor: bool = false
+}
+
+pub fn Jar.set_line(mut jar: Jar, u: std.url.Url, line: str, src: CookieFrom, rel: SiteRel, context: CookieContext, now: i64) {
+    let nav = context.nav
+    let ancestor = context.ancestor
     if line.len() > 16384 || u.host.is_empty() || !(u.scheme == "http" || u.scheme == "https" || u.scheme == "ws" || u.scheme == "wss") { return }
     let parts = line.split(";")
     if parts.is_empty() { return }
@@ -156,7 +192,7 @@ pub fn Jar.set_line(mut jar: Jar, u: std.url.Url, line: str, src: CookieFrom, re
         match key {
             "secure" => c.secure = true
             "partitioned" => {
-                c.partition = cookie_site(top)
+                c.partition = cookie_site(context.top)
                 c.cross_site_ancestor = ancestor
                 if c.partition == "" { return }
             }
@@ -191,13 +227,15 @@ pub fn Jar.set_line(mut jar: Jar, u: std.url.Url, line: str, src: CookieFrom, re
     jar.put(move c, now)
 }
 
-pub fn Jar.header(jar: Jar, u: std.url.Url, rel: SiteRel, nav: bool, now: i64, script: bool = false, top: str = "", ancestor: bool = false) -> str {
+pub fn Jar.header(jar: Jar, u: std.url.Url, rel: SiteRel, context: CookieContext, now: i64, script: bool = false) -> str {
+    let nav = context.nav
+    let ancestor = context.ancestor
     let site: Option<str> = .None
     let keys: Vec<u64> = []
     for i in 0..jar.list.len() {
         let c = jar.list[i]
         if c.partition != "" {
-            if site.is_none() { site = .Some(cookie_site(top)) }
+            if site.is_none() { site = .Some(cookie_site(context.top)) }
             if c.cross_site_ancestor != ancestor || !(site is .Some(key) && c.partition == key) { continue }
         }
         if stale(c, now) || (script && c.http_only) || (c.secure && !is_trustworthy(u)) { continue }
@@ -237,6 +275,21 @@ pub fn Io.document_cookie(mut io: Io, url: str, set: str, top: str, above: [str]
     let ancestor = if top == url { false } else if (try std.url.parse(top)).ok() is .Some(t) { site_rel(t,u) == .Cross || strangers(u, above) } else { true }
     // In a frame below another site only `SameSite=None` cookies are there, for scripts too.
     let rel: SiteRel = if ancestor { .Cross } else { .Same }
-    if !set.is_empty() { io.jar.set_line(u, set, .Script, rel, false, io.unix,top,ancestor) }
-    io.jar.header(u, rel, false, io.unix, true,top,ancestor)
+    let context = CookieContext { nav: false, top: top.clone(), ancestor }
+    if !set.is_empty() { io.jar.set_line(u, set, .Script, rel, context, io.unix) }
+    io.jar.header(u, rel, context, io.unix, true)
+}
+
+test "cookie headers distinguish top level navigation, scripting and partition ancestry" {
+    let .Ok(url) = try std.url.parse("https://a.test/") else { assert false; return }
+    let jar = Jar.new()
+    let page = CookieContext { nav: true, top: "https://a.test" }
+    let frame = CookieContext { nav: false, top: "https://a.test", ancestor: true }
+    jar.set_line(url, "a=1; HttpOnly; SameSite=Lax", .Http, .Same, page, 1)
+    assert jar.header(url, .Cross, page, 2) == "a=1"
+    assert jar.header(url, .Same, page, 2, true) == ""
+    assert jar.header(url, .Cross, frame, 2) == ""
+    jar.set_line(url, "b=2; Secure; SameSite=None; Partitioned", .Http, .Cross, frame, 3)
+    assert jar.header(url, .Cross, frame, 4) == "b=2"
+    assert jar.header(url, .Cross, page, 4) == "a=1"
 }

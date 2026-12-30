@@ -204,7 +204,7 @@ priv fn buffer_call(mut g: Context, name: str, a: Args) -> Reply {
             g.buffers[i] = Buffer {}
             if g.array == i { g.array = 0 }
             if g.ubo == i { g.ubo = 0 }
-            for j in 0..g.other.len() { if g.other[j] == i { g.other[j] = 0 } }
+            for binding in mut g.other { if binding == i { binding = 0 } }
             if g.vaos[g.vao].index == i { g.vaos[g.vao].index = 0 }
         }
         return .Void

@@ -162,7 +162,7 @@ pub fn Io.random4(mut io: Io) -> [u8; 4] needs { std.sys.Random } {
 /// handle, which the compiler checks.
 pub fn with_io<R>(config: net.Config, body: (move net.Handle) -> R) -> R
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.tasks.Tasks, std.sys.Process } {
-    with_io_prepared(config, { => () }, { move io, move empty => body(move io) })
+    with_io_prepared(config, { => () }, { move io, move _empty => body(move io) })
 }
 
 /// Run independent page setup on the main thread while the poller boots.
@@ -227,7 +227,7 @@ priv fn page_ms(config: net.Config) -> f64 needs { std.sys.Clock } {
 priv fn send_boot(boot: std.sync.Channel<net.Boot>, move w: std.sys.Waker, ms: f64, seed: [u8; 32]) needs { std.sys.Fs } {
     let ns = std.perf.now_ns()
     let info = net.Boot.make(move w, ms, ns, seed)
-    info.offline = startup_offline()
+    info.offline = network_offline()
     match move boot.send(move info) {
         .Ok(_) => {}
         .Err(e) => match move e { .Full { item } => item.release(), .Closed { item } => item.release() }
@@ -247,7 +247,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         let w = try p.waker(std.sys.Token { raw: WAKE })
         match move w {
             .Ok(w) => { send_boot(boot, move w, page_ms(config), seed); p }
-            .Err(e) => { let _ = try std.sys.Poll.close(mut p); fail e }
+            .Err(e) => { close_poll(mut p); fail e }
         }
     } catch {
         // The page still gets a handle, whose requests all fail.
@@ -256,6 +256,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
             fail std.sys.IoError { kind, path }
         }
     }
+    let unix = std.sys.Clock.wall().ns / 1_000_000_000
     Io {
         font_lock: Vec.new_linear<std.os.Fd>()
         config: config.clone(), events: events.share(), bell: .None, poller: move opened
@@ -264,8 +265,8 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         conns: Vec.new_linear<Conn>(), free_conns: [], open: 0
         dns: blank_dns(sip), lookups: Vec.new_linear<DnsWait>()
         roots: [], root_checks: Vec.new_linear<RootCheck>()
-        jar: Jar.new(), cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
-        rng: move rng, now: std.sys.Clock.now(), unix: std.sys.Clock.wall().ns / 1_000_000_000, next: 0
+        jar: profile_jar(config, unix), cache: Cache.open(config.cache_bytes, config.cache_dir), sockets: []
+        rng: move rng, now: std.sys.Clock.now(), unix, next: 0
         net_in: std.bytes.Bytes.with_capacity(65_536), quit: false
     }
 }
@@ -287,7 +288,7 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
             .BeginPage {id,..} => { let _ = events.send(.Done {id,bytes:[]}) }
             .SnapshotHttp(id) => { let _ = events.send(.Done { id, bytes: [] }) }
             .AllCookies(id) => { let _ = events.send(.CookieList { id, cookies: [] }) }
-            .LoadCache { id, .. } => { let _ = events.send(.Done { id, bytes: [] }) }
+            .LoadCache { id, .. } | .StoreProfile { id, .. } => { let _ = events.send(.Failed { id, kind:.Connect, message:"Storage unavailable" }) }
             .ListFonts(id) | .CheckFonts { id, .. } => { let _ = events.send(.Fonts { id, files: [] }) }
             _ => {}
         }
@@ -302,7 +303,7 @@ pub fn Io.close(move io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.
     Vec.drain_with(move root_checks, { move item => { let RootCheck { child, .. } = move item; child.abort() } })
     Vec.drain_with(move conns, { move c => c.discard() })
     Vec.drain_with(move lookups, { move l => { let DnsWait { fd, .. } = move l; Vec.drain_with(move fd, { move f => std.sys.Net.close_quiet(move f) }) } })
-    let _ = try std.sys.Poll.close(mut poller)
+    close_poll(mut poller)
     events.release()
     net.drop_bell(move bell)
 }
@@ -331,7 +332,7 @@ priv fn io_loop(mut io: Io, cmds: std.sync.Channel<net.Cmd>)
         for e in evs {
             let t = e.token.raw
             if (t & TOKEN_CONN) != 0 && t != std.u64.MAX {
-                io.conn_event((t & 0xff_ffff).to_u32(), ((t >> 24) & 0xff).to_u32(), ((t >> 32) & 0xff_ffff).to_u32(), e.readable || e.hangup || e.error, e.writable || e.hangup || e.error)
+                io.conn_event((t & 0xff_ffff).to_u32(), ((t >> 24) & 0xff).to_u32(), ((t >> 32) & 0xff_ffff).to_u32(), Readiness { readable: e.readable || e.hangup || e.error, writable: e.writable || e.hangup || e.error })
             } else if (t & TOKEN_DNS) != 0 && t != std.u64.MAX {
                 io.dns_event(t & 0xffff_ffff, ((t >> 32) & 0xff_ffff).to_u32())
             }
@@ -344,6 +345,7 @@ priv fn io_loop(mut io: Io, cmds: std.sync.Channel<net.Cmd>)
             }
             if io.quit { break }
         }
+        if io.config.persist_cookies && io.jar.dirty { save_jar(mut io.jar, io.config, io.unix) }
         if io.quit { return }
         if io.now >= io.next { io.tick() }
     }
@@ -354,7 +356,7 @@ pub fn Io.soon(mut io: Io, at: u64) { if at < io.next { io.next = at } }
 
 /// Give waiting jobs their connections until nothing changes.
 priv fn Io.settle(mut io: Io)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     let rounds: u64 = 0
     while !io.dirty.is_empty() && rounds < 10_000 {
         rounds += 1
@@ -378,7 +380,7 @@ pub fn Io.emit(io: Io, move e: net.Event) {
 }
 
 /// Everything whose time has come, and when to look next.
-priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
+priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random } {
     io.next = std.u64.MAX
     if !io.font_lock.is_empty_linear() {
         if io.now >= io.font_expiry { io.release_fonts() }
@@ -411,10 +413,10 @@ priv fn Io.release_fonts(mut io: Io) needs { std.sys.Fs } {
 /// Contention is temporary. An unavailable cache should never delay a render.
 priv fn Io.try_font_lock(mut io: Io, id: ReqId) -> bool needs { std.sys.Fs } {
     if !io.font_lock.is_empty_linear() { return false }
-    let _ = try std.sys.Fs.make_dir_all(io.config.profile_dir)
+    std.sys.Fs.make_dir_all(io.config.profile_dir) catch { std.sys.IoError { .. } => return true }
     let path = std.path.join(io.config.profile_dir, ".fonts-index-lock")
-    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { _ => return true }
-    let st = std.sys.Fs.stat_fd(fd) catch { _ => { std.sys.Fs.close_quiet(move fd); return true } }
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => return true }
+    let st = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => { std.sys.Fs.close_quiet(move fd); return true } }
     if !(st.kind is .File) { std.sys.Fs.close_quiet(move fd); return true }
     match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
         .Err(e) => { std.sys.Fs.close_quiet(move fd); return !(e.kind is .WouldBlock) }
@@ -449,7 +451,7 @@ priv fn Io.request_fonts(mut io: Io, id: ReqId, until: u64) needs { std.sys.Fs }
 }
 
 priv fn Io.command(mut io: Io, move c: net.Cmd)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     match move c {
         .ParkPage(ticket) => park_page(mut io,ticket)
         .BeginPage {id,previous,config} => begin_page(mut io,id,previous,move config)
@@ -468,11 +470,12 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
         .Cancel(id) => { if io.ids.get_cloned(id.raw) is .Some(j) { io.job_fail(j, .Aborted, "cancelled") } }
         .Cookie { id, url, set, top, above } => {
             let text = io.document_cookie(url,set,top,above)
+            if io.config.persist_cookies && io.jar.dirty { save_jar(mut io.jar,io.config,io.unix) }
             io.emit(.Cookies { id, text: move text })
         }
         .PutCookies(lines) => {
             for i in 0..lines.len() {
-                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, true, io.unix) }
+                if (try std.url.parse(lines[i].0)).ok() is .Some(u) { io.jar.set_line(u, lines[i].1, CookieFrom.Http, .Same, CookieContext { nav: true }, io.unix) }
             }
         }
         .RestoreHttp(text) => restore_http(mut io.cache, text)
@@ -482,7 +485,13 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
         }
         .AllCookies(id) => { let all = io.jar.all(io.unix); io.emit(.CookieList { id, cookies: move all }) }
         .LoadCookies(list) => { for i in 0..list.len() { io.jar.put(list[i].clone(), io.unix) } }
-        .ClearHttp => io.cache = Cache.new(io.config.cache_bytes, io.config.cache_dir)
+        .ClearHttp => {
+            let cache = Cache.open(io.config.cache_bytes, io.config.cache_dir)
+            cache.disk_limit = 0
+            let _ = cache.make_room("",0,0)
+            cache.disk_limit = 32 * 1024 * 1024
+            io.cache = move cache
+        }
         .ClearCookies => io.jar.clear()
         .ReadFile { id, path, sample } => {
             match move (try read_local_file(path, sample)) {
@@ -496,13 +505,28 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
                 .None => io.emit(.Failed { id, kind: .NotFound, message: "can't read $path" })
             }
         }
-        .LoadCache { id, name } => { let bytes = load_profile(io.config, name); io.emit(.Done { id, bytes: move bytes }) }
+        .LoadCache { id, name } => {
+            if move read_profile(io.config, name) is .Some(bytes) { io.emit(.Done { id, bytes: move bytes }) }
+            else { io.emit(.Failed { id, kind:.Protocol, message:"Cannot read browser storage" }) }
+        }
         .SaveCache { name, bytes } => save_profile(io.config, name, bytes)
+        .StoreProfile { id, name, bytes, obsolete } => {
+            let ok = store_profile(io.config, name, bytes)
+            if ok && name.starts_with("site-") {
+                for hash in obsolete {
+                    let file = "$name.$hash"
+                    if hash.len() == 64 && profile_name(io.config, file) {
+                        std.sys.Fs.remove(std.path.join(io.config.profile_dir, file)) catch { std.sys.IoError { .. } => continue }
+                    }
+                }
+            }
+            io.emit(.Done { id, bytes: if ok { [1u8] } else { [] } })
+        }
         .ListFonts(id) => io.request_fonts(id, io.now + 2_000_000_000)
         .FinishFonts(id) => {
             if io.font_owner == id.raw { io.release_fonts() }
             for i in 0..io.font_waiters.len() {
-                if io.font_waiters[i].0 == id { let _ = try io.font_waiters.remove(i); break }
+                if io.font_waiters[i].0 == id { let _ = io.font_waiters.try_remove(i); break }
             }
         }
         .CheckFonts { id, files, watch } => {
@@ -569,8 +593,7 @@ pub fn Io.dns_ask(mut io: Io, host: str) needs { std.sys.Net, std.sys.Poll, std.
 
 pub fn Io.dns_drop_socket(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll } {
     if move (try io.lookups[i].fd.pop_linear()) is .Ok(f) {
-        let _ = try std.sys.Poll.deregister_fd(mut io.poller, f.borrow())
-        std.sys.Net.close_quiet(move f)
+        close_polled(mut io.poller, move f)
     }
 }
 
@@ -717,19 +740,30 @@ priv fn read_packet(fd: Vec<std.os.Fd>, mut buf: std.bytes.Bytes, size: u64) -> 
     match try std.sys.Net.recv_upto(fd[0], mut buf, size) { .Ok(n) => n.to_i64(), .Err(e) => if e.kind is .WouldBlock { -1 } else { -2 } }
 }
 
-priv fn startup_offline() -> bool needs { std.sys.Fs } {
-    std.os.target() is .Linux && loopback_only(std.sys.Fs.read_text("/proc/net/dev") ?? "")
-}
-
-/// Only report offline when the kernel lists loopback and no other device.
-/// Unknown connectivity stays online. No reachability probe or DNS lookup;
-/// an IPv6-only interface counts too. This never gates actual requests.
-priv fn loopback_only(devices: str) -> bool {
+/// Link state is a hint for navigator.onLine. Never block requests on it.
+pub fn network_offline() -> bool needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return false }
+    let devices = std.sys.Fs.read_text("/proc/net/dev") ?? return false
     let found = false
     for line in devices.lines() {
         let end = line.find(":") ?? continue
-        if line[0..end].trim() != "lo" { return false }
+        let name = line[0..end].trim()
         found = true
+        if name == "lo" { continue }
+        let state = std.sys.Fs.read_text("/sys/class/net/$name/operstate") ?? return false
+        if !(state.trim() is "down" | "lowerlayerdown" | "notpresent" | "dormant") { return false }
     }
     found
+}
+
+// Closing the descriptor also removes it from the poll set if deregistration failed.
+pub fn close_polled(mut poller: std.sys.Poller, move fd: std.os.Fd) needs { std.sys.Poll, std.sys.Net } {
+    std.sys.Poll.deregister_fd(mut poller, fd.borrow()) catch {
+        std.sys.IoError { .. } => { std.sys.Net.close_quiet(move fd); return }
+    }
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn close_poll(mut poller: std.sys.Poller) needs { std.sys.Poll } {
+    std.sys.Poll.close(mut poller) catch { std.sys.IoError { .. } => return }
 }

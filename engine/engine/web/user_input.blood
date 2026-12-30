@@ -280,7 +280,6 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
             // selection, but clear stale drag state as press_select does.
             rt.host.events.input.styles.clear()
             let i = field_ix(mut rt.host, n)
-            let at = field_place(mut rt, n, p.at)
             rt.host.events.input.press = .Some((Bound { node: n, at: rt.host.html_api.data[i].start }, Bound { node: n, at: rt.host.html_api.data[i].end }))
         } else if preserve_selection {
             rt.host.events.input.styles.clear()

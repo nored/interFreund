@@ -826,7 +826,7 @@ priv fn storage_59(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x6: str = if v6 == js.UNDEFINED { "" } else { web.bind.to_text(mut rt, v6)? }
     let v7 = web.bind.arg(rt, a, 7)
     let x7: js.Value = if v7 == js.UNDEFINED { js.UNDEFINED } else { v7 }
-    web.StorageEvent_init_storage_event(mut rt, this, x0, x1, x2, x3, x4, x5, x6, x7)
+    web.StorageEvent_init_storage_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4, x5, x6, x7)
     rt.ret = js.UNDEFINED
 }
 
@@ -1218,7 +1218,7 @@ priv fn storage_171(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x2: bool = if v2 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v2) }
     let v3 = web.bind.arg(rt, a, 3)
     let x3: bool = if v3 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v3) }
-    let r = web.IDBKeyRange_bound(mut rt, x0, x1, x2, x3)?
+    let r = web.IDBKeyRange_bound(mut rt, x0, x1, web.KeyRangeBounds { open_lo: x2, open_hi: x3 })?
     rt.ret = web.wrap_idb_key_range(mut rt, r)
 }
 

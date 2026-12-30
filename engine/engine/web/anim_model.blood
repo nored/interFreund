@@ -204,7 +204,7 @@ priv fn take_rate(mut h: Host, a: u32) {
 }
 
 /// "Update an animation's finished state". `seek`: the time was set, so it may lie past the end.
-pub fn update_finished(mut h: Host, a: u32, seek: bool, at_once: bool) {
+priv fn update_finished(mut h: Host, a: u32, seek: bool, at_once: bool) {
     let free = if seek { current_time(h, a) } else { raw_time(h, a) }
     let end = anim_end(h, a)
     if free is .Some(t) && h.cssom.anims[a].start is .Some(_) && h.cssom.anims[a].pending is .None {

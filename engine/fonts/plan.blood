@@ -22,7 +22,7 @@ priv struct Feat {
     per_syll: bool = false
 }
 
-@derive(Copy)
+
 priv struct PlanLookup {
     index: u32, stage: u32, mask: u32, value: u32
     zwnj: bool, zwj: bool, per_syll: bool

@@ -46,6 +46,7 @@ priv fn index_lines(mut cache:InlineReads,t:layout.Tree,owner:u32) {
     cache.owner = owner
 }
 
+@derive(Copy)
 priv struct FragmentCursor {
     box:u32
     link:u32 = layout.NONE

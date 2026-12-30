@@ -1,5 +1,6 @@
 namespace web
 
+@derive(Copy)
 pub struct AbortController { pub signal: js.Value = js.NULL }
 pub struct AbortSignal {
     pub reason: js.Value = js.UNDEFINED

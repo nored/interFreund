@@ -104,7 +104,7 @@ priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
                 let value = rt.get(pair, Key.index(1))?
                 let key = rt.to_key(name)?
                 rt.define(result, key, value)
-            } catch { Throw { v } => { let _ = try rt.close_iter(entries); fail Throw { v } } }
+            } catch { Throw { v } => { rt.close_after_throw(entries); fail Throw { v } } }
         }
         return result
     }

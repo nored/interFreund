@@ -374,7 +374,10 @@ priv fn is_attr_byte(c: u8) -> bool { c > ' ' && c != '>' && c != '/' && c != '=
 /// True the first time a tag has this attribute; later ones are dropped.
 @inline
 priv fn first_time(mut p: Parser, a: base.Atom) -> bool {
-    while a.ix >= p.seen.len() { p.seen.push(0) }
+    if p.seen.len() < (a.ix).to_u64() + 1 {
+        p.seen.reserve((a.ix).to_u64() + 1 - p.seen.len())
+        while a.ix >= p.seen.len() { p.seen.push(0) }
+    }
     if p.seen[a.ix] == p.tag_serial { return false }
     p.seen[a.ix] = p.tag_serial
     true

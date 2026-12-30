@@ -2,7 +2,4 @@ Package {
     name: "display"
     entry: "display.main"
     ffi: Ffi { symbols: ["socket", "connect", "send", "recv", "sendmsg", "close", "memfd_create", "ftruncate", "pwrite", "pread", "malloc", "memcpy", "free", "usleep", "clock_gettime"] }
-    deps: [
-        Dep { name: "image", source: .Blood }
-    ]
 }

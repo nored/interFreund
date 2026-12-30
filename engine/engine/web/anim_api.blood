@@ -2,8 +2,11 @@
 /// entries of anim_model.blood.
 namespace web
 
+@derive(Copy)
 pub struct AnimationTimeline { pub origin: f64 = 0.0, pub scroll: Option<ScrollSource> = .None }
+@derive(Copy)
 pub struct AnimationEffect { pub id: u32 = NO_SLOT }
+@derive(Copy)
 pub struct Animation {
     pub id: u32 = NO_SLOT
     pub ready: js.Value = js.UNDEFINED
@@ -796,9 +799,9 @@ priv fn filled(mut h: Host, id: u32, move keys: Vec<KeyFrame>) -> Vec<KeyFrame> 
     let style = plain_id(h.view.styles, n.ix, p)
     if style == css.NO_STYLE { return keys }
     let props: Vec<css.Decl> = []
-    for i in 0..keys.len() {
-        let own = css.settled_decls(h.view.css, h.doc, n, h.view.styles, style, keys[i].decls)
-        keys[i].decls = move own
+    for key in mut keys {
+        let own = css.settled_decls(h.view.css, h.doc, n, h.view.styles, style, key.decls)
+        key.decls = move own
     }
     for k in keys {
         for d in k.decls.items {
@@ -822,7 +825,9 @@ priv fn filled(mut h: Host, id: u32, move keys: Vec<KeyFrame>) -> Vec<KeyFrame> 
         for k in mut keys { if k.at == edge && !put { for d in lacking { k.decls.items.push(d.clone()) }; put = true } }
         if put { continue }
         let f = KeyFrame { offset: .Some(edge), at: edge, easing: ease.clone(), decls: css.Decls { items: move lacking } }
-        if edge == 0.0 { let _ = try keys.insert(0, move f) } else { keys.push(move f) }
+        if edge == 0.0 {
+            if (try keys.insert(0, move f)).is_err() { return keys }
+        } else { keys.push(move f) }
     }
     keys
 }

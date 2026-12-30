@@ -149,6 +149,7 @@ priv fn find_window(h: Host, name: str) -> u32 {
     NO_SLOT
 }
 
+@derive(Copy)
 priv struct Features { popup: Option<bool> = .None, any: bool = false, bars: bool = false, menu: bool = false, fixed: bool = false, scroll: bool = false, status: bool = false, apart: bool = false, quiet: bool = false, w: f32 = 0.0, h: f32 = 0.0 }
 
 priv fn feature_gap(c: u8) -> bool { c is ' ' | '\t' | '\n' | '\r' | 12 | '=' | ',' }
@@ -489,7 +490,7 @@ priv fn hollow(mut p: Page, d: u32) {
     let realm = p.host.parked[d].view.scripts.realm
     if realm != NO_SLOT && realm < p.runtimes.len_linear() {
         // An empty heap takes its place, for the next document that needs one.
-        let .Ok(next) = try js.Runtime.new() else { return }
+        let next = js.Runtime.new()
         frame_exchange(mut p.runtimes[realm], mut next)
         next.close()
         forget_frame_syntax(mut p, realm)
@@ -522,5 +523,6 @@ priv fn hollow(mut p: Page, d: u32) {
     p.host.html_api.decodes.retain { w => w.doc != d }
     p.host.html_api.popovers.retain { w => w.doc != d }
     p.host.cssom.watchers.retain { w => w.doc != d }
-    for i in 0..p.host.images.len() { p.host.images[i].users.retain { u => u != d } }
+    let image_count = p.host.images.len()
+    for i in 0..image_count { p.host.images[i].users.retain { u => u != d } }
 }

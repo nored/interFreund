@@ -21,6 +21,7 @@ pub struct TextTrackCue {
     priv align: AlignSetting = .Center
 }
 pub fn TextTrackCue.trace(c: TextTrackCue, mut m: Trace) { for v in [c.track, c.area, c.line, c.position] { m.value(v) } }
+@derive(Copy)
 pub struct TextTrackCueList { priv track: js.Value = js.UNDEFINED }
 pub fn TextTrackCueList.trace(l: TextTrackCueList, mut m: Trace) { m.value(l.track) }
 
@@ -103,7 +104,7 @@ pub fn TextTrack_add_cue(mut rt: js.Runtime, this: Handle, cue: Handle) {
         if b.start < c.start || b.start == c.start && b.end >= c.end { break }
         i -= 1
     }
-    rt.host.slots.text_track.at[this.ix].cues.insert(i, v) catch { _ => () }
+    rt.host.slots.text_track.at[this.ix].cues.insert(i, v) ?? { rt.host.slots.text_track_cue.at[cue.ix].track = js.NULL; return }
 }
 pub fn TextTrack_remove_cue(mut rt: js.Runtime, this: Handle, cue: Handle) fails { js.Throw } {
     let v = wrap_text_track_cue(mut rt, cue)

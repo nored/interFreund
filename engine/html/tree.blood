@@ -93,7 +93,10 @@ priv fn push_open(mut p: Parser, mut doc: dom.Document, e: Open) {
 @inline
 priv fn count(mut p: Parser, e: Open, up: bool) {
     if !(e.ns is .Html) { return }
-    while e.name.ix >= p.counts.len() { p.counts.push(0) }
+    if p.counts.len() < (e.name.ix).to_u64() + 1 {
+        p.counts.reserve((e.name.ix).to_u64() + 1 - p.counts.len())
+        while e.name.ix >= p.counts.len() { p.counts.push(0) }
+    }
     if up { p.counts[e.name.ix] += 1 } else { p.counts[e.name.ix] -= 1 }
 }
 
@@ -127,7 +130,7 @@ priv fn remove_open(mut p: Parser, mut doc: dom.Document, at: u64) {
     let e = p.open[at]
     doc.nodes[e.node.ix].flags = doc.nodes[e.node.ix].flags & ~dom.F_PARSER_OPEN
     count(mut p, e, false)
-    let _ = try p.open.remove(at)
+    let _ = p.open.try_remove(at)
     refresh(mut p, at)
 }
 
@@ -390,7 +393,7 @@ priv fn push_fmt(mut p: Parser, doc: dom.Document, n: base.NodeId) {
             oldest = i
         }
     }
-    if same >= 3 { let _ = try p.fmt.remove(oldest) }
+    if same >= 3 { let _ = p.fmt.try_remove(oldest) }
     p.fmt.push(Fmt { node: n, tag })
 }
 
@@ -479,7 +482,7 @@ priv fn adoption(mut p: Parser, mut doc: dom.Document, name: base.Atom) {
         }
         let formatting = p.fmt[fi]
         if !is_open(doc, formatting.node) {
-            let _ = try p.fmt.remove(fi)
+            let _ = p.fmt.try_remove(fi)
             return
         }
         // Down the stack to the element, noting the special ones above it.
@@ -495,7 +498,7 @@ priv fn adoption(mut p: Parser, mut doc: dom.Document, name: base.Atom) {
         if blocked { return }
         if block == 0 {
             cut_open(mut p, mut doc, si)
-            let _ = try p.fmt.remove(fi)
+            let _ = p.fmt.try_remove(fi)
             return
         }
         let furthest = p.open[block]
@@ -513,7 +516,7 @@ priv fn adoption(mut p: Parser, mut doc: dom.Document, name: base.Atom) {
             let e = p.open[k]
             let mi = fmt_index(p, e.node)
             if inner > 3 && mi is .Some(m) {
-                let _ = try p.fmt.remove(m)
+                let _ = p.fmt.try_remove(m)
                 if m < bookmark { bookmark -= 1 }
                 mi = .None
             }
@@ -547,9 +550,9 @@ priv fn adoption(mut p: Parser, mut doc: dom.Document, name: base.Atom) {
         // The list: the new element at the bookmark instead of the old one.
         let kept = formatting.kept
         let now = fmt_index(p, formatting.node) ?? 0
-        let _ = try p.fmt.remove(now)
+        let _ = p.fmt.try_remove(now)
         if now < bookmark { bookmark -= 1 }
-        let _ = try p.fmt.insert(std.num.min(bookmark, p.fmt.len()), Fmt { node: fresh, tag, kept })
+        if (try p.fmt.insert(std.num.min(bookmark, p.fmt.len()), Fmt { node: fresh, tag, kept })).is_err() { return }
         // The stack: without the old one, and with the new one just above the furthest block.
         doc.nodes[formatting.node.ix].flags = doc.nodes[formatting.node.ix].flags & ~dom.F_PARSER_OPEN
         doc.nodes[fresh.ix].flags = doc.nodes[fresh.ix].flags | dom.F_PARSER_OPEN

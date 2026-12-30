@@ -509,7 +509,7 @@ priv fn sheet_text(mut h: Host, ix: u32, text: str, base_url: str) {
             let slot = new_slot(owner, u.text, media, depth + 1)
             slot.importer = ix
             slot.import_scopes = h.view.sheets[ix].import_scopes.clone()
-            if modifiers.scope is .Some(text) { slot.import_scopes.push(text.clone()) }
+            if modifiers.scope is .Some(scope_text) { slot.import_scopes.push(scope_text.clone()) }
             slot.import_layer = h.view.sheets[ix].import_layer.clone()
             if modifiers.layer is .Some(layer) {
                 if slot.import_layer != "" { slot.import_layer.push(".") }

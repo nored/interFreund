@@ -91,7 +91,10 @@ priv struct Frame { id: u32, m: u32, f: u32, base: u32, pc: u32 = 0 }
 
 priv fn ensure(mut rt: js.Runtime, mut regs: Vec<Slot>, n: u32) fails { js.Throw } {
     if n > 1048576 { fail trap(mut rt,"Wasm register stack exhausted") }
-    while regs.len() < n { regs.push(Slot {}) }
+    if regs.len() < (n).to_u64() {
+        regs.reserve((n).to_u64() - regs.len())
+        while regs.len() < n { regs.push(Slot {}) }
+    }
 }
 
 priv fn host_call(mut rt: js.Runtime, frame: Frame, mut regs: Vec<Slot>) fails { js.Throw } {

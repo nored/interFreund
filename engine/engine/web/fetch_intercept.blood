@@ -5,13 +5,22 @@ namespace web
 /// Serve navigations from a fresh worker realm after the previous heaps
 /// have been released. No JS runs while the loader is mutating the tree.
 priv fn service_route(mut h:Host, req:net.Request) -> u32 {
-    if h.tools.bypass_service || !h.o.scripts || h.services.registrations.is_empty() || h.platform.realm.worker_cls != 0 ||
+    if h.tools.bypass_service || !h.o.scripts || h.platform.realm.worker_cls != 0 ||
        h.view.sandbox_scripts || h.view.opaque_origin || req.non_replayable ||
        req.dest is .Worker | .WebSocket || req.dest == .Xhr && !req.stream ||
        h.services.fetches.len() >= 512 || h.services.work.len() >= 4000 { return NO_SLOT }
     let nav = req.dest is .Document | .Frame
+    if nav && !load_site(mut h, fetch_origin(req.url)) { return NO_SLOT }
+    if h.services.registrations.is_empty() { return NO_SLOT }
     let reg = if nav { scope_match(h,req.url,true) } else { h.services.control.lookup(h.at) ?? NO_SLOT }
-    if reg >= h.services.registrations.len() || h.services.registrations[reg].phase != "activated" { return NO_SLOT }
+    if reg >= h.services.registrations.len() { return NO_SLOT }
+    if nav {
+        let waiting = service_version(h,reg,"installed")
+        if waiting != NO_SLOT { activate_if_ready(mut h,waiting) }
+        let current = service_version(h,reg,"activated")
+        if current != NO_SLOT { reg = current }
+    }
+    if !(h.services.registrations[reg].phase is "activated" | "activating") { return NO_SLOT }
     let origin = fetch_origin(req.url)
     // It answers for its own pages, and for whatever those ask for, wherever that is.
     if origin == "null" || h.services.registrations[reg].origin != (if nav { origin } else { fetch_origin(h.doc.url) }) { return NO_SLOT }
@@ -63,8 +72,9 @@ priv fn service_begin(mut h:Host,reg:u32,move req:net.Request,external:bool) -> 
     let id = h.io.fresh_id()
     let client = h.at
     let doc = h.services.registrations[reg].doc
-    h.services.fetches.insert(id.raw,ServiceFetch {req:move req,reg,external})
-    service_post(mut h,doc,ServiceJob {reg,op:6,request:id.raw,client})
+    let deferred = h.services.registrations[reg].phase == "activating"
+    h.services.fetches.insert(id.raw,ServiceFetch {req:move req,reg,external,deferred})
+    if !deferred { service_post(mut h,doc,ServiceJob {reg,op:6,request:id.raw,client}) }
     id
 }
 priv fn service_headers(mut rt:js.Runtime, fields:Vec<net.Header>) -> js.Value {

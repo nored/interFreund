@@ -215,7 +215,7 @@ priv fn parse(b:[u8]) -> File fails { Bad } {
     f
 }
 
-@derive(Copy)
+
 pub struct Info {
     pub w:u32, pub h:u32, pub alpha:bool = false
     priv x:u64 = 0,priv y:u64 = 0,priv angle:u64 = 0,priv mirror:u64 = 2
@@ -249,11 +249,10 @@ priv fn describe(f:File,b:[u8],web:bool) -> Info fails { Bad } {
         info.prem = f.ids.lookup(f.items[k].prem) is .Some(index) && index == info.a
     } else if f.items[k].kind==0x67726964 && !f.items[k].tiles.is_empty() {
         // Auxiliary items may target the individual inputs of a grid.
-        let all = true
-        for id in f.items[k].tiles {
+        let all = for id in f.items[k].tiles {
             let .Some(target) = f.ids.lookup(id) else { fail .Invalid }
-            if f.items[target].alpha==4096 { all = false; break }
-        }
+            if f.items[target].alpha==4096 { break false }
+        } else { true }
         if all { info.alpha = true; info.a = k }
     }
     for j in f.items[k].props {

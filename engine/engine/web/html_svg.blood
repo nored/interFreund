@@ -2,6 +2,7 @@ namespace web
 
 pub struct SVGAnimatedString { pub n: base.NodeId = base.NO_NODE, pub key: str = "class" }
 /// `rect` follows `viewBox`, and `viewBox` follows it: geom_types.blood.
+@derive(Copy)
 pub struct SVGAnimatedRect { pub n: base.NodeId = base.NO_NODE, priv rect: js.Value = js.UNDEFINED }
 pub fn SVGAnimatedRect.trace(r: SVGAnimatedRect, mut m: Trace) { m.value(r.rect) }
 pub fn SVGElement_class_name(mut rt: js.Runtime, this: base.NodeId) -> Handle { add_svg_animated_string(mut rt, SVGAnimatedString { n: this }) }

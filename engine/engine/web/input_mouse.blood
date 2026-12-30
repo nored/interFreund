@@ -92,8 +92,8 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
         let leave = input_ancestors(rt.host.doc, previous)
         let enter = input_ancestors(rt.host.doc, n)
         while !leave.is_empty() && !enter.is_empty() && leave[leave.len()-1] == enter[enter.len()-1] {
-            let _ = try leave.pop()
-            let _ = try enter.pop()
+            let _ = leave.try_pop()
+            let _ = enter.try_pop()
         }
         enter.reverse()
         for old in leave { html_flag(mut rt.host.doc, old, dom.F_HOVER, false) }

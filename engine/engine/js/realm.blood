@@ -1,8 +1,8 @@
 namespace js
 
-/// One realm with no page or IO thread. The failure row follows web.Host.offline.
-pub fn Runtime.new() -> Runtime fails { std.sys.IoError } {
-    let h = web.Host.offline()?
+/// One realm with no page or IO thread.
+pub fn Runtime.new() -> Runtime {
+    let h = web.Host.offline()
     Runtime.with_host(move h)
 }
 

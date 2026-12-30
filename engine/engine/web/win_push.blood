@@ -3,7 +3,9 @@
 namespace web
 
 /// Never made: a subscription needs a service that delivers.
+@derive(Copy)
 pub struct PushSubscription {}
+@derive(Copy)
 pub struct PushSubscriptionOptions {}
 
 pub fn ServiceWorkerRegistration_push_manager(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PUSH_MANAGER) }

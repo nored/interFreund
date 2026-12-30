@@ -31,8 +31,8 @@ pub fn Window_capture_events() {}
 pub fn Window_release_events() {}
 /// `document.designMode`: the whole document is one editing host.
 pub fn Document_design_mode(d: dom.Document, this: base.NodeId) -> str { if d.at(this).flags & dom.F_DESIGN_MODE != 0 { "on" } else { "off" } }
-pub fn Document_set_design_mode(mut rt: js.Runtime, this: base.NodeId, v: str) {
-    let v = lower(v)
+pub fn Document_set_design_mode(mut rt: js.Runtime, this: base.NodeId, value: str) {
+    let v = lower(value)
     if v is "on" | "off" { html_flag(mut rt.host.doc, this, dom.F_DESIGN_MODE, v == "on") }
 }
 
@@ -69,8 +69,8 @@ pub fn HTMLAllCollection_named_item(mut rt: js.Runtime, this: Handle, name: str)
     .Some(wrap_html_collection(mut rt, h))
 }
 pub fn HTMLAllCollection_named_keys(rt: js.Runtime, this: Handle) -> Vec<str> { [] }
-pub fn HTMLAllCollection_item(mut rt: js.Runtime, this: Handle, name: Option<str>) -> js.Value {
-    let .Some(name) = name else { return js.NULL }
+pub fn HTMLAllCollection_item(mut rt: js.Runtime, this: Handle, key: Option<str>) -> js.Value {
+    let .Some(name) = key else { return js.NULL }
     let i = std.num.parse_u32(name) ?? NO_SLOT
     if i != NO_SLOT && "$i" == name { let n = HTMLAllCollection_indexed_get(mut rt, this, i); return wrap_node(mut rt, n) }
     HTMLAllCollection_named_item(mut rt, this, name) ?? js.NULL
@@ -309,8 +309,22 @@ pub fn MemoryInfo_used_js_heap_size(rt: js.Runtime) -> u64 { (rt.live_bytes / 10
 pub fn MemoryInfo_total_js_heap_size(rt: js.Runtime) -> u64 { MemoryInfo_used_js_heap_size(rt) }
 pub fn MemoryInfo_js_heap_size_limit(rt: js.Runtime) -> u64 { rt.heap_limit }
 
+@derive(Copy)
+pub struct FindOptions {
+    pub exact: bool
+    pub backwards: bool
+    pub wrap: bool
+    pub whole: bool
+    pub frames: bool
+    pub dialog: bool
+}
+
 /// `window.find`: selects the next place where the page has `s`. Text of one node only.
-pub fn Window_find(mut rt: js.Runtime, s: str, exact: bool, backwards: bool, wrap: bool, whole: bool, frames: bool, dialog: bool) -> bool {
+pub fn Window_find(mut rt: js.Runtime, s: str, options: FindOptions) -> bool {
+    let exact = options.exact
+    let backwards = options.backwards
+    let wrap = options.wrap
+    let whole = options.whole
     let body = rt.host.doc.find(rt.host.doc.root, base.atom.BODY)
     if s.is_empty() || body.is_none() { return false }
     let want = if exact { base.own(s) } else { lower(s) }

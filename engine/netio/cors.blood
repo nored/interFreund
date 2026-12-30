@@ -169,7 +169,7 @@ pub fn Io.preflight_answer(mut io: Io, j: u64, status: u16, h: Vec<Header>) -> O
     if age > 0 && !origin.is_empty() && origin != "null" && methods.len()+names.len()+io.jobs[j].url.text.len()+io.jobs[j].req.top.len() < 16384 {
         let now = io.now
         io.permissions.retain { p => p.until > now }
-        if io.permissions.len() >= 256 { let _ = try io.permissions.swap_remove(0) }
+        if io.permissions.len() >= 256 { if (try io.permissions.swap_remove(0)).is_err() { return .None } }
         let entry = PreflightPermission { origin:move origin,top:io.jobs[j].req.top.clone(),url:io.jobs[j].url.text.clone(),
             credentials:cred == .Include,methods:move grants,names:move headers,until:now.saturating_add(age*1000000000) }
         io.permissions.push(move entry)

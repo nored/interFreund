@@ -46,6 +46,7 @@ priv fn html_text(mut d: dom.Document, n: base.NodeId, s: str) {
     }
 }
 
+@derive(Copy)
 pub struct DOMStringMap { pub owner: base.NodeId = base.NO_NODE }
 pub fn HTMLOrSVGOrMathMLElement_dataset(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     add_dom_string_map(mut rt, DOMStringMap { owner: this })

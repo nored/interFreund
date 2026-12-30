@@ -716,7 +716,7 @@ pub fn call_events(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             498 => events_498(mut rt, a)?
             499 => events_499(mut rt, a)?
             500 => events_500(mut rt, a)?
-            501 => events_501(mut rt, a)?
+            501 => events_501(mut rt, a)
             502 => events_502(mut rt, a)?
             503 => events_503(mut rt, a)?
             // AbortSignal.aborted
@@ -964,7 +964,7 @@ priv fn events_236(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x1: bool = if v1 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v1) }
     let v2 = web.bind.arg(rt, a, 2)
     let x2: bool = if v2 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v2) }
-    web.Event_init_event(mut rt, this, x0, x1, x2)
+    web.Event_init_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 })
     rt.ret = js.UNDEFINED
 }
 
@@ -1020,7 +1020,7 @@ priv fn events_249(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x2: bool = if v2 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v2) }
     let v3 = web.bind.arg(rt, a, 3)
     let x3: js.Value = if v3 == js.UNDEFINED { js.NULL } else { v3 }
-    web.CustomEvent_init_custom_event(mut rt, this, x0, x1, x2, x3)
+    web.CustomEvent_init_custom_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3)
     rt.ret = js.UNDEFINED
 }
 
@@ -1129,7 +1129,7 @@ priv fn events_298(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x6: Option<web.MessageEventSource> = if v6 == js.UNDEFINED { .None } else { (if v6.is_nullish() { .None } else { .Some(web.MessageEventSource.from_js(mut rt, v6)?) }) }
     let v7 = web.bind.arg(rt, a, 7)
     let x7: js.Value = if v7 == js.UNDEFINED { js.UNDEFINED } else { v7 }
-    web.MessageEvent_init_message_event(mut rt, this, x0, x1, x2, x3, x4, x5, x6, x7)
+    web.MessageEvent_init_message_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4, x5, x6, x7)
     rt.ret = js.UNDEFINED
 }
 
@@ -1260,7 +1260,7 @@ priv fn events_361(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x3: js.Value = if v3 == js.UNDEFINED { js.UNDEFINED } else { v3 }
     let v4 = web.bind.arg(rt, a, 4)
     let x4: i32 = if v4 == js.UNDEFINED { 0 } else { web.bind.to_i32(mut rt, v4)? }
-    web.UIEvent_init_ui_event(mut rt, this, x0, x1, x2, x3, x4)
+    web.UIEvent_init_ui_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4)
     rt.ret = js.UNDEFINED
 }
 
@@ -1293,7 +1293,7 @@ priv fn events_367(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x3: js.Value = if v3 == js.UNDEFINED { js.UNDEFINED } else { v3 }
     let v4 = web.bind.arg(rt, a, 4)
     let x4: str = if v4 == js.UNDEFINED { "" } else { web.bind.to_text(mut rt, v4)? }
-    web.CompositionEvent_init_composition_event(mut rt, this, x0, x1, x2, x3, x4)
+    web.CompositionEvent_init_composition_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4)
     rt.ret = js.UNDEFINED
 }
 
@@ -1374,7 +1374,7 @@ priv fn events_401(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x8: bool = if v8 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v8) }
     let v9 = web.bind.arg(rt, a, 9)
     let x9: bool = if v9 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v9) }
-    web.KeyboardEvent_init_keyboard_event(mut rt, this, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9)
+    web.KeyboardEvent_init_keyboard_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4, x5, web.LegacyModifiers { ctrl: x6, alt: x7, shift: x8, meta: x9 })
     rt.ret = js.UNDEFINED
 }
 
@@ -1437,7 +1437,7 @@ priv fn events_434(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x13: i16 = if v13 == js.UNDEFINED { 0 } else { web.bind.to_i16(mut rt, v13)? }
     let v14 = web.bind.arg(rt, a, 14)
     let x14: js.Value = if v14 == js.UNDEFINED { js.UNDEFINED } else { v14 }
-    web.MouseEvent_init_mouse_event(mut rt, this, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14)
+    web.MouseEvent_init_mouse_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4, x5, x6, x7, x8, web.LegacyModifiers { ctrl: x9, alt: x10, shift: x11, meta: x12 }, x13, x14)
     rt.ret = js.UNDEFINED
 }
 
@@ -1498,7 +1498,7 @@ priv fn events_480(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x3: js.Value = if v3 == js.UNDEFINED { js.UNDEFINED } else { v3 }
     let v4 = web.bind.arg(rt, a, 4)
     let x4: str = if v4 == js.UNDEFINED { "undefined" } else { web.bind.to_text(mut rt, v4)? }
-    web.TextEvent_init_text_event(mut rt, this, x0, x1, x2, x3, x4)
+    web.TextEvent_init_text_event(mut rt, this, x0, web.EventInit { bubbles: x1, cancelable: x2 }, x3, x4)
     rt.ret = js.UNDEFINED
 }
 
@@ -1577,7 +1577,7 @@ priv fn events_500(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AbortSignal.abort
 @inline(never)
-priv fn events_501(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn events_501(mut rt: js.Runtime, a: js.Args) {
     let v0 = web.bind.arg(rt, a, 0)
     let x0: js.Value = v0
     let r = web.AbortSignal_abort(mut rt, x0)

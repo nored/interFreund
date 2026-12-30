@@ -165,6 +165,7 @@ priv fn clone_document(mut rt: js.Runtime, n: base.NodeId, subtree: bool) -> bas
 
 // Implementation
 
+@derive(Copy)
 pub struct DOMImplementation { of: base.NodeId = base.NO_NODE }
 pub fn Document_implementation(mut rt: js.Runtime, this: base.NodeId) -> Handle { add_dom_implementation(mut rt, DOMImplementation { of: this }) }
 pub fn DOMImplementation_has_feature(this: Handle) -> bool { true }

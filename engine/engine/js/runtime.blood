@@ -678,7 +678,7 @@ pub fn Runtime.add_mod(mut rt: Runtime, m: NativeMod) -> u32 {
         rt.mod_next += 1
         return rt.mod_next - 1
     }
-    rt.mods.push(m.clone())
+    rt.mods.push(NativeMod { f:m.f })
     rt.mods.len().to_u32() - 1
 }
 

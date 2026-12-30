@@ -25,6 +25,10 @@ priv fn network_event(mut rt: js.Runtime, move e: BoundEvent) {
     }
     let last = event is .Done | .Failed | .WsClosed
     if last { let _ = rt.host.network.persistent.remove(event_id(event)) }
+    if api == API_COMMIT || api == API_DELETE {
+        database_reply(mut rt,token,api == API_DELETE,event)
+        return
+    }
     if api == API_SERVICE { service_script(mut rt,token,move event); return }
     if api == API_WORKER { worker_loaded(mut rt.host,token,move event); return }
     if api == API_BEACON {
@@ -41,7 +45,7 @@ priv fn network_event(mut rt: js.Runtime, move e: BoundEvent) {
     if api == API_WS {
         let root = js.Root { ix:token }
         let h = value_handle(rt,rt.rooted(root))
-        let _ = try socket_event(mut rt,h,move event)
+        socket_event(mut rt,h,move event) catch { js.Throw { v } => report_event_error(mut rt, v) }
         if last { rt.unroot(root) }
         return
     }
@@ -75,7 +79,7 @@ priv fn fetch_unlisten(mut rt: js.Runtime, h: Handle) {
     let listener = rt.host.slots.request.at[h.ix].listener
     if listener.is_undefined() { return }
     let signal = unwrap(rt,Request_signal(rt,h))
-    let _ = try EventTarget_remove_event_listener(mut rt,signal,"abort",listener,js.UNDEFINED)
+    remove_listener(mut rt, signal, "abort", listener, false)
     rt.host.slots.request.at[h.ix].listener = js.UNDEFINED
 }
 
@@ -337,11 +341,10 @@ priv fn integrity_matches(metadata: str, data: [u8]) -> bool {
         let n = encoded.len()
         while n > 0 && encoded.byte(n-1) == 61 { n -= 1 }
         if encoded.len()-n > 2 || n == 0 { continue }
-        let valid = true
-        for i in 0..n {
+        let valid = for i in 0..n {
             let c = std.text.ascii_lower(encoded.byte(i))
-            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/') { valid = false; break }
-        }
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/') { break false }
+        } else { true }
         if !valid { continue }
         if rank > best { candidates.clear(); best = rank }
         candidates.push(base.own(encoded[..n]))

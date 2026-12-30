@@ -11,7 +11,7 @@ pub fn Runtime.web_error_stacks(mut rt: Runtime) {
     let proto = rt.proto(P_ERROR)
     let .Some(d) = ordinary_get_own(mut rt, proto.ix(), js.sym.STACK) else { return }
     if !d.is_accessor() { return }
-    let _ = try rt.delete(proto, js.sym.STACK)
+    if !(rt.delete(proto, js.sym.STACK) ?? false) { return }
     rt.set_intrinsic(F_STACK_GET, d.get)
     rt.set_intrinsic(F_STACK_SET, d.set)
 }

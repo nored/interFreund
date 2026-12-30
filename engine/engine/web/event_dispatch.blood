@@ -125,7 +125,7 @@ pub fn EventTarget_dispatch_event(mut rt: js.Runtime, this: Ref, event: Handle) 
     dispatch_event(mut rt, this, event, false)
 }
 
-pub fn fire_event(mut rt: js.Runtime, target: Ref, name: str, bubbles: bool, cancelable: bool, composed: bool) -> bool {
+priv fn fire_event(mut rt: js.Runtime, target: Ref, name: str, bubbles: bool, cancelable: bool, composed: bool) -> bool {
     let h = Event_new(mut rt, name, EventInit { bubbles, cancelable, composed })
     dispatch_event(mut rt, target, h, true)
 }

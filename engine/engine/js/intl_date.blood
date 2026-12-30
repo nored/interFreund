@@ -385,14 +385,14 @@ priv fn ic_format_date(mut rt: Runtime, c: IC, x: Value, y: Value, op: u32) -> V
     let u = if range && other == IC_LEGACY { rt.to_number(y)? } else { t }
     if k != other || k == 6 { fail rt.type_error("Incompatible date/time value") }
     if !(t.abs() <= js.date.LIMIT && u.abs() <= js.date.LIMIT) { fail rt.range_error("Invalid time value") }
-    if k == IC_LEGACY { return ic_render_date(mut rt,c,t.to_i64(),u.to_i64(),op)? }
+    if k == IC_LEGACY { return ic_render_date(mut rt,c,t.to_i64(),u.to_i64(),op) }
     let left = ic_temporal_ms(mut rt,c,x,k)?
     let right = if range { ic_temporal_ms(mut rt,c,y,k)? } else { left }
     let pattern = ic_temporal_pattern(mut rt,c,k)?
-    ic_render_date(mut rt,pattern,left,right,op)?
+    ic_render_date(mut rt,pattern,left,right,op)
 }
 
-priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -> Value fails { Throw } {
+priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -> Value {
     let range = op == 5 || op == 6
     let parts = ic_date_parts(c,left)
     if range {

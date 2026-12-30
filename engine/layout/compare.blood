@@ -130,10 +130,9 @@ pub fn Tree.same_result(t:Tree,full:Tree) -> bool {
         if (a == NONE) != (b == NONE) || a != NONE && map[a] != b { return false }
     }
     for g in t.grids {
-        let found = false
-        for h in full.grids {
-            if map[g.box] == h.box && g.columns == h.columns && g.rows == h.rows && g.column_names == h.column_names && g.row_names == h.row_names { found = true; break }
-        }
+        let found = for h in full.grids {
+            if map[g.box] == h.box && g.columns == h.columns && g.rows == h.rows && g.column_names == h.column_names && g.row_names == h.row_names { break true }
+        } else { false }
         if !found { return false }
     }
     let text = t.text.view_of()

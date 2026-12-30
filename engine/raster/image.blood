@@ -66,6 +66,7 @@ fn mip_level(m: base.Affine, w: u32, h: u32) -> f32 {
 }
 
 @inline
+@overflow(trap)
 fn fetch(b: Bitmap, t: Texture, x: i32, y: i32) -> u32 {
     let u = x
     let v = y

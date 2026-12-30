@@ -2,6 +2,7 @@
 /// character, as the DOM counts; the second of a pair and the rest of a ligature have no width.
 namespace web
 
+@derive(Copy)
 priv struct SvgChar { priv x: f32, priv y: f32, priv w: f32, priv ascent: f32, priv descent: f32, priv turn: f32 = 0.0 }
 /// The numbers of the elements around a character that say where it goes, and how many each has used up.
 priv struct SvgPen {

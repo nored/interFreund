@@ -16,6 +16,7 @@ pub struct ReadableStream {
     pub total: f64 = 0.0
     pub sizes: Vec<f64> = []
     pub pending: Vec<ReadWait> = []
+    priv pending_first: u64 = 0
     pub reader: js.Value = js.UNDEFINED
     pub closed: js.Value = js.UNDEFINED
     pub fork_state: js.Value = js.UNDEFINED
@@ -62,10 +63,15 @@ pub fn ReadableStream.trace(s: ReadableStream, mut m: Trace) {
     m.value(s.request)
     m.value(s.orphan)
 }
+@derive(Copy)
 pub struct ReadableStreamDefaultController { pub stream: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct ReadableByteStreamController { pub stream: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct ReadableStreamDefaultReader { pub stream: js.Value = js.UNDEFINED, pub closed: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct ReadableStreamBYOBReader { pub stream: js.Value = js.UNDEFINED, pub closed: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct ReadableStreamBYOBRequest { pub stream: js.Value = js.UNDEFINED, pub target: js.Value = js.NULL, pub offset: u64 = 0, pub capacity: u64 = 0, pub extent: u64 = 0 }
 pub fn ReadableStreamDefaultController.trace(c: ReadableStreamDefaultController, mut m: Trace) { m.value(c.stream) }
 pub fn ReadableByteStreamController.trace(c: ReadableByteStreamController, mut m: Trace) { m.value(c.stream) }
@@ -106,7 +112,7 @@ priv fn stream_callback(mut rt: js.Runtime, id: u32, callback: js.Value, obj: js
         107 => service_stream_chunk(mut rt,obj.as_num().to_u64(),arg)
         108 => service_stream_end(mut rt,obj.as_num().to_u64(),true)
         106 => { let response = rt.hidden(callback,3); service_body(mut rt,obj.as_num().to_u64(),response,arg) }
-        100 => cache_put_done(mut rt,h,callback,arg)?
+        100 => return cache_put_done(mut rt,h,callback,arg)?
         101 => {
             let staged = rt.hidden(callback,3)
             let list = rt.hidden(callback,4)
@@ -272,10 +278,34 @@ priv fn read_fail(mut rt: js.Runtime, h: Handle, e: js.Value) {
     rt.host.slots.readable_stream.at[i].sizes.clear()
     rt.host.slots.readable_stream.at[i].first = 0
     read_invalidate(mut rt,h)
-    let pending = std.mem.replace(mut rt.host.slots.readable_stream.at[i].pending,[])
+    let pending = take_pending(mut rt.host.slots.readable_stream.at[i])
     let closed = rt.host.slots.readable_stream.at[i].closed
     rt.reject(closed,e)
     for p in pending { rt.reject(p.promise,e) }
+}
+
+// Release roots as reads finish. Move the live suffix only when at least half the queue is free.
+priv fn compact_reads(mut s: ReadableStream) {
+    if s.pending_first == 0 { return }
+    let count = s.pending.len() - s.pending_first
+    for i in 0..count { s.pending[i] = s.pending[s.pending_first + i] }
+    s.pending.truncate(count)
+    s.pending_first = 0
+}
+
+priv fn first_read(s: ReadableStream) -> Option<ReadWait> {
+    s.pending.get_cloned(s.pending_first)
+}
+
+priv fn complete_read(mut s: ReadableStream) {
+    s.pending[s.pending_first] = ReadWait { promise: js.UNDEFINED }
+    s.pending_first += 1
+    if s.pending_first >= s.pending.len() - s.pending_first { compact_reads(mut s) }
+}
+
+priv fn take_pending(mut s: ReadableStream) -> Vec<ReadWait> {
+    compact_reads(mut s)
+    std.mem.replace(mut s.pending, [])
 }
 
 priv fn read_flush(mut rt: js.Runtime, h: Handle) {
@@ -287,7 +317,8 @@ priv fn read_flush(mut rt: js.Runtime, h: Handle) {
     while !rt.host.slots.readable_stream.at[i].pending.is_empty() {
         let available = read_available(rt.host.slots.readable_stream.at[i])
         if !available && !rt.host.slots.readable_stream.at[i].ended { break }
-        let wait = rt.host.slots.readable_stream.at[i].pending[0]
+        let front_read = rt.host.slots.readable_stream.at[i].pending_first
+        let wait = rt.host.slots.readable_stream.at[i].pending[front_read]
         let result = js.UNDEFINED
         if available {
             let at = rt.host.slots.readable_stream.at[i].first
@@ -329,14 +360,22 @@ priv fn read_flush(mut rt: js.Runtime, h: Handle) {
                         rt.byte_subview(result,n,chunk.2-n) catch { js.Throw { v } => { read_fail(mut rt,h,v); return } }
                     }
                     let front = rt.host.slots.readable_stream.at[i].first
-                    let _ = try rt.host.slots.readable_stream.at[i].queue.insert(front,rest)
-                    let _ = try rt.host.slots.readable_stream.at[i].sizes.insert(front,(chunk.2-n).to_f64())
+                    if (try rt.host.slots.readable_stream.at[i].queue.insert(front,rest)).is_err() {
+                        let error = rt.range_error("Invalid stream queue position")
+                        read_fail(mut rt,h,error.v)
+                        return
+                    }
+                    if (try rt.host.slots.readable_stream.at[i].sizes.insert(front,(chunk.2-n).to_f64())).is_err() {
+                        let error = rt.range_error("Invalid stream queue position")
+                        read_fail(mut rt,h,error.v)
+                        return
+                    }
                     rt.host.slots.readable_stream.at[i].total += (chunk.2-n).to_f64()
                 }
                 if wait.filled < wait.min || read_available(rt.host.slots.readable_stream.at[i]) && wait.filled+width <= span.2 && n == chunk.2 {
                     let transferred = rt.transfer_view(wait.buffer,span.2,false) catch { js.Throw { v } => { read_fail(mut rt,h,v); return } }
                     wait.buffer = transferred
-                    rt.host.slots.readable_stream.at[i].pending[0] = wait
+                    rt.host.slots.readable_stream.at[i].pending[front_read] = wait
                     continue
                 }
             }
@@ -348,7 +387,7 @@ priv fn read_flush(mut rt: js.Runtime, h: Handle) {
             result = rt.transfer_view(wait.buffer,wait.filled,false) catch { js.Throw { v } => { read_fail(mut rt,h,v); return } }
             done = !available
         }
-        let _ = try rt.host.slots.readable_stream.at[i].pending.remove(0)
+        complete_read(mut rt.host.slots.readable_stream.at[i])
         let item = if wait.internal {
             let o = rt.new_object_with(js.NULL,js.CLASS_OBJECT,0)
             rt.define(o,js.sym.VALUE,result)
@@ -380,7 +419,7 @@ priv fn read_enqueue(mut rt: js.Runtime, h: Handle, v: js.Value) fails { js.Thro
             let n = rt.to_number(x)?
             if !n.is_finite() || n < 0.0 { fail rt.range_error("Invalid chunk size") }
             n
-        } catch { js.Throw { v } => { read_fail(mut rt,h,v); fail js.Throw { v } } }
+        } catch { js.Throw { v: reason } => { read_fail(mut rt,h,reason); fail js.Throw { v: reason } } }
         if read_done(rt.host.slots.readable_stream.at[h.ix]) { return }
     }
     // A read issued by size() is younger than the enqueue that called
@@ -388,8 +427,8 @@ priv fn read_enqueue(mut rt: js.Runtime, h: Handle, v: js.Value) fails { js.Thro
     let pending = !rt.host.slots.readable_stream.at[h.ix].pending.is_empty()
     if pending && !sized && !rt.host.slots.readable_stream.at[h.ix].bytes && read_available(rt.host.slots.readable_stream.at[h.ix]) {
         let pos = rt.host.slots.readable_stream.at[h.ix].first
-        let _ = try rt.host.slots.readable_stream.at[h.ix].queue.insert(pos,v)
-        let _ = try rt.host.slots.readable_stream.at[h.ix].sizes.insert(pos,size)
+        if (try rt.host.slots.readable_stream.at[h.ix].queue.insert(pos,v)).is_err() { fail rt.range_error("Invalid stream queue position") }
+        if (try rt.host.slots.readable_stream.at[h.ix].sizes.insert(pos,size)).is_err() { fail rt.range_error("Invalid stream queue position") }
     } else {
         rt.host.slots.readable_stream.at[h.ix].queue.push(v)
         rt.host.slots.readable_stream.at[h.ix].sizes.push(size)
@@ -399,6 +438,11 @@ priv fn read_enqueue(mut rt: js.Runtime, h: Handle, v: js.Value) fails { js.Thro
 }
 priv fn read_close(mut rt: js.Runtime, h: Handle) fails { js.Throw } {
     if rt.host.slots.readable_stream.at[h.ix].ended { fail rt.type_error("Stream is closed") }
+    finish_read(mut rt,h)
+}
+
+priv fn finish_read(mut rt: js.Runtime, h: Handle) {
+    if rt.host.slots.readable_stream.at[h.ix].ended { return }
     rt.host.slots.readable_stream.at[h.ix].ended = true
     read_flush(mut rt,h)
 }
@@ -473,12 +517,12 @@ priv fn reader_release(mut rt: js.Runtime, v: js.Value) {
     rt.host.slots.readable_stream.at[h.ix].closed = js.UNDEFINED
     rt.host.slots.readable_stream.at[h.ix].reader = js.UNDEFINED
     if rt.host.slots.readable_stream.at[h.ix].request.is_object() && !rt.host.slots.readable_stream.at[h.ix].orphan.is_object() {
-        if rt.host.slots.readable_stream.at[h.ix].pending.get_cloned(0) is .Some(wait) {
+        if first_read(rt.host.slots.readable_stream.at[h.ix]) is .Some(wait) {
             rt.host.slots.readable_stream.at[h.ix].orphan = wait.buffer
             rt.host.slots.readable_stream.at[h.ix].orphan_filled = wait.filled
         }
     }
-    let reads = std.mem.replace(mut rt.host.slots.readable_stream.at[h.ix].pending,[])
+    let reads = take_pending(mut rt.host.slots.readable_stream.at[h.ix])
     for r in reads { rt.reject(r.promise,e.v) }
 }
 
@@ -577,7 +621,7 @@ pub fn ReadableByteStreamController_desired_size(rt: js.Runtime, this: Handle) -
 pub fn ReadableByteStreamController_close(mut rt: js.Runtime, this: Handle) fails { js.Throw } {
     let h = value_handle(rt,rt.host.slots.readable_byte_stream_controller.at[this.ix].stream)
     if rt.host.slots.readable_stream.at[h.ix].ended { fail rt.type_error("Stream is closed") }
-    if rt.host.slots.readable_stream.at[h.ix].pending.get_cloned(0) is .Some(wait) && wait.buffer.is_object() {
+    if first_read(rt.host.slots.readable_stream.at[h.ix]) is .Some(wait) && wait.buffer.is_object() {
         if wait.filled % rt.view_width(wait.buffer) != 0 {
             let e = rt.type_error("Incomplete element at end of stream")
             read_fail(mut rt,h,e.v)
@@ -588,7 +632,7 @@ pub fn ReadableByteStreamController_close(mut rt: js.Runtime, this: Handle) fail
         let closed = rt.host.slots.readable_stream.at[h.ix].closed
         rt.resolve(closed,js.UNDEFINED)
         if unwrap(rt,rt.host.slots.readable_stream.at[h.ix].reader).cls == CLS_READABLE_STREAM_DEFAULT_READER {
-            let reads = std.mem.replace(mut rt.host.slots.readable_stream.at[h.ix].pending,[])
+            let reads = take_pending(mut rt.host.slots.readable_stream.at[h.ix])
             for r in reads {
                 let item = rt.iter_result(js.UNDEFINED,true)
                 rt.resolve(r.promise,item)
@@ -613,7 +657,7 @@ pub fn ReadableByteStreamController_enqueue(mut rt: js.Runtime, this: Handle, v:
     if rt.host.slots.readable_stream.at[h.ix].orphan.is_object() { orphan_finish(mut rt,h,0)? }
     if unwrap(rt,rt.host.slots.readable_stream.at[h.ix].reader).cls == CLS_READABLE_STREAM_DEFAULT_READER && !rt.host.slots.readable_stream.at[h.ix].pending.is_empty() {
         read_invalidate(mut rt,h)
-        rt.host.slots.readable_stream.at[h.ix].pending[0].buffer = js.UNDEFINED
+        rt.host.slots.readable_stream.at[h.ix].pending[rt.host.slots.readable_stream.at[h.ix].pending_first].buffer = js.UNDEFINED
     }
     read_enqueue(mut rt,h,chunk)?
 }
@@ -627,7 +671,7 @@ pub fn ReadableByteStreamController_byob_request(mut rt: js.Runtime, this: Handl
     let i = value_handle(rt,stream).ix
     let old = rt.host.slots.readable_stream.at[i].request
     if old.is_object() { return old }
-    let .Some(p) = rt.host.slots.readable_stream.at[i].pending.get_cloned(0) else { return js.NULL }
+    let .Some(p) = first_read(rt.host.slots.readable_stream.at[i]) else { return js.NULL }
     let .Some(s) = rt.buffer_span(p.buffer) else { return js.NULL }
     let target = rt.byte_subview(p.buffer,p.filled,s.2.saturating_sub(p.filled))?
     let capacity = rt.buffers[s.0].len()
@@ -678,13 +722,13 @@ pub fn ReadableStreamBYOBRequest_respond_with_new_view(mut rt: js.Runtime, this:
     let offset = rt.host.slots.readable_stream_byob_request.at[i].offset
     let extent = rt.host.slots.readable_stream_byob_request.at[i].extent
     let orphan = rt.host.slots.readable_stream.at[h.ix].orphan
-    let wait = rt.host.slots.readable_stream.at[h.ix].pending.get_cloned(0) ?? ReadWait { promise:js.UNDEFINED }
+    let wait = first_read(rt.host.slots.readable_stream.at[h.ix]) ?? ReadWait { promise:js.UNDEFINED }
     let old = if orphan.is_object() { orphan } else { wait.buffer }
     let filled = if orphan.is_object() { rt.host.slots.readable_stream.at[h.ix].orphan_filled } else { wait.filled }
     if b.1 != offset+filled || b.2 > extent.saturating_sub(filled) || rt.buffers[b.0].len() != rt.host.slots.readable_stream_byob_request.at[i].capacity { fail rt.range_error("Wrong view") }
     let updated = rt.rebind_view(old,v,offset,extent)?
     if orphan.is_object() { rt.host.slots.readable_stream.at[h.ix].orphan = updated }
-    else if !rt.host.slots.readable_stream.at[h.ix].pending.is_empty() { rt.host.slots.readable_stream.at[h.ix].pending[0].buffer = updated }
+    else if !rt.host.slots.readable_stream.at[h.ix].pending.is_empty() { rt.host.slots.readable_stream.at[h.ix].pending[rt.host.slots.readable_stream.at[h.ix].pending_first].buffer = updated }
     rt.host.slots.readable_stream_byob_request.at[i].target = v
     ReadableStreamBYOBRequest_respond(mut rt,this,b.2)?
 }
@@ -715,7 +759,7 @@ priv fn fork_finish(mut rt: js.Runtime, state: js.Value, error: js.Value) {
         let h = value_handle(rt,v)
         if rt.host.slots.readable_stream.at[h.ix].ended { continue }
         if !error.is_empty() { read_fail(mut rt,h,error) }
-        else { let _ = try read_close(mut rt,h) }
+        else { finish_read(mut rt,h) }
     }
     let p = rt.hidden(state,4)
     rt.resolve(p,js.UNDEFINED)
@@ -752,7 +796,7 @@ priv fn fork_demand(mut rt: js.Runtime, state: js.Value) {
         if !v.is_object() { continue }
         let i = value_handle(rt,v).ix
         if rt.host.slots.readable_stream.at[i].ended { continue }
-        let wait = rt.host.slots.readable_stream.at[i].pending.get_cloned(0)
+        let wait = first_read(rt.host.slots.readable_stream.at[i])
         if wait.is_none() && (read_desired(rt.host.slots.readable_stream.at[i]) ?? 0.0) <= 0.0 { continue }
         rt.set_hidden(state,7,js.TRUE)
         let buffer = js.UNDEFINED
@@ -843,4 +887,22 @@ priv fn stream_fork(mut rt: js.Runtime, h: Handle, both: bool, clone_second: boo
 pub fn ReadableStream_tee(mut rt: js.Runtime, this: Handle) -> Vec<js.Value> fails { js.Throw } {
     let pair = stream_fork(mut rt,this,true,false)?
     [pair.0,pair.1]
+}
+
+test "pending reads retain their order across compaction and cancellation" {
+    let stream = ReadableStream {}
+    for i in 0u64..9 { stream.pending.push(ReadWait { promise: js.Value.uint(i) }) }
+    for i in 0u64..6 {
+        let .Some(wait) = first_read(stream) else { assert false; return }
+        assert wait.promise == js.Value.uint(i)
+        complete_read(mut stream)
+    }
+    stream.pending.push(ReadWait { promise: js.Value.uint(9) })
+    let rest = take_pending(mut stream)
+    assert rest.len() == 4
+    for i in 0u64..4 { assert rest[i].promise == js.Value.uint(6 + i) }
+    assert stream.pending.is_empty()
+    stream.pending.push(ReadWait { promise: js.Value.uint(10) })
+    complete_read(mut stream)
+    assert stream.pending.is_empty()
 }

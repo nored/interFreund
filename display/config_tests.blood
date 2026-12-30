@@ -14,9 +14,8 @@ test "pressure readings use KiB and tolerate unavailable proc files" {
     assert field_value("", "MemAvailable:") == std.u64.MAX
 }
 
-test "opaque pixel conversion and blank snapshot rejection" {
+test "opaque pixel conversion" {
     let pixels: [u8; 8] = [1,2,3,255,1,2,3,255]
-    assert !meaningful(pixels)
     swap_channels(mut pixels)
     assert pixels[0] == 3 && pixels[2] == 1 && pixels[7] == 255
 }

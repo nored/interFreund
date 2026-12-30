@@ -3,6 +3,7 @@
 namespace js
 
 /// Where to find it, nowhere, or how far one got before there were too many near misses.
+@derive(Copy)
 priv enum Find { At(u32), Nowhere, Slow(u32) }
 
 priv fn find_bytes(h: [u8], n: [u8], from: u32) -> Find {

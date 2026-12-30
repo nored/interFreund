@@ -32,8 +32,8 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     // precise_since remains in CDP and still selects the correct epoch.
     rt.coverage_hits = source.coverage_hits.clone()
     rt.units = source.units.clone()
-    rt.sync_hook = source.sync_hook.clone()
-    rt.module_loader = source.module_loader.clone()
+    rt.sync_hook = source.sync_hook
+    rt.module_loader = source.module_loader
     rt.modules = source.modules.clone()
     rt.scope_infos = source.scope_infos.clone()
     rt.epoch = source.epoch
@@ -61,7 +61,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.heap = source.heap.clone()
     rt.bump = source.bump
     rt.bump_end = source.bump_end
-    rt.entry = source.entry.clone()
+    rt.entry = source.entry
     rt.young = source.young.clone()
     rt.handed = source.handed
     rt.sifted_from = source.sifted_from
@@ -122,7 +122,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.job_assimilate = source.job_assimilate
     rt.job_call = source.job_call
     rt.unhandled = source.unhandled.clone()
-    rt.exotic_mod = source.exotic_mod.clone()
+    rt.exotic_mod = source.exotic_mod
     rt.symbol_registry = source.symbol_registry.clone()
     rt.joining = source.joining.clone()
     rt.made = source.made

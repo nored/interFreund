@@ -334,7 +334,7 @@ priv fn start_body(mut p: Parser, mut doc: dom.Document, t: Tag) -> bool {
             if fmt_of_tag(p, .A) is .Some(i) {
                 let old = p.fmt[i].node
                 adoption(mut p, mut doc, base.atom.A)
-                if fmt_index(p, old) is .Some(k) { let _ = try p.fmt.remove(k) }
+                if fmt_index(p, old) is .Some(k) { let _ = p.fmt.try_remove(k) }
                 if is_open(doc, old) && (open_index(p, old) is .Some(k)) { remove_open(mut p, mut doc, k) }
             }
             start_formatting(mut p, mut doc)

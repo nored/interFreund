@@ -1,0 +1,498 @@
+namespace renderer
+
+priv fn test_page(move io: net.Handle) -> web.Page {
+    io.tap.mode = .Watch
+    io.tap.conditions.rules = [net.Rule { offline:true }]
+    let p = web.Page.open(move io, web.PageOptions { scripts:true, visuals:false })
+    p.host.platform.session_name = "default"
+    p.host.deadline = web.deadline_in(5000)
+    p
+}
+
+priv fn install_page(mut p: web.Page, script: str) -> bool {
+    let _ = p.set_content("<body></body>", "https://example.test/app/")
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("globalThis.changes = 0; navigator.serviceWorker.oncontrollerchange = () => changes++; navigator.serviceWorker.register('/app/sw.js'); true") ?? return false
+    if !worker_reply(mut p,script) { return false }
+    let active = p.evaluate("navigator.serviceWorker.ready.then(r => r.active.state)") ?? return false
+    active == "\"activated\"" && p.host.flush_storage()
+}
+
+priv fn worker_reply(mut p:web.Page, script:str, file:str = "sw.js") -> bool {
+    if p.host.io.tap.held.len() != 1 { return false }
+    let id = p.host.io.tap.held[0].0
+    if !p.host.io.withhold(id) { return false }
+    p.host.io.tap.mode = .Watch
+    let head = net.Head { status:200, status_text:"OK", url:"https://example.test/app/$file",
+        redirected:false, headers:[net.Header { name:"content-type", value:"text/javascript" }], protocol:"http/1.1" }
+    p.host.backlog.push(.Head { id, head:move head })
+    p.host.backlog.push(.Done { id, bytes:std.bytes.of_str(script) })
+    true
+}
+
+test "a restored service worker serves a running document on the first offline navigation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("profile")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let installed = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let script = """
+                self.addEventListener('install', e => e.waitUntil(caches.open('assets').then(cache =>
+                    cache.put('/app/', new Response('<body><script>setInterval(()=>document.body.textContent=String(Date.now()),25)</script></body>',
+                        {headers:{'Content-Type':'text/html'}})))));
+                self.addEventListener('fetch', e => e.respondWith(caches.match(e.request)));
+                """
+            install_page(mut p, script)
+        })
+        assert installed
+        let live = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let page = p.goto_timed("https://example.test/app/", 3000) ?? return false
+            if page.status != 200 { return false }
+            p.wait(.Load, 2000) ?? return false
+            p.wait(.Function("document.body.textContent.length === 13"), 2000) ?? return false
+            let first = p.evaluate("document.body.textContent") ?? return false
+            p.wait(.Function("Number(document.body.textContent) > Number($first)"), 2000) ?? return false
+            let removed = p.evaluate("navigator.serviceWorker.ready.then(r=>r.unregister())") ?? return false
+            removed == "true" && (try p.goto_timed("https://example.test/other", 1000)).is_err()
+        })
+        assert live
+        let gone = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            (try p.goto_timed("https://example.test/app/", 1000)).is_err()
+        })
+        assert gone
+    }
+}
+
+test "an activating worker claims the page that installed it and can store it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("profile")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let claimed = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let script = """
+                self.addEventListener('activate', e => e.waitUntil(self.clients.claim()
+                    .then(() => self.clients.matchAll({type:'window'}))
+                    .then(list => caches.open('pages').then(cache => Promise.all(list.map(page =>
+                        cache.put(page.url, new Response('<body>stored</body>', {headers:{'Content-Type':'text/html'}}))))))));
+                self.addEventListener('fetch', e => e.respondWith(caches.match(e.request)));
+                """
+            if !install_page(mut p, script) { return false }
+            p.wait(.Function("globalThis.changes === 1"), 2000) ?? return false
+            (p.evaluate("navigator.serviceWorker.controller.state") ?? "") == "\"activated\""
+        })
+        assert claimed
+        let offline = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let page = p.goto_timed("https://example.test/app/", 3000) ?? return false
+            p.wait(.Load, 2000) ?? return false
+            page.status == 200 && (p.evaluate("document.body.textContent") ?? "") == "\"stored\""
+        })
+        assert offline
+    }
+}
+
+test "disk profiles isolate origins and keep only persistent browser data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("profile")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false, persist_cookies:true }
+        let wrote = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                localStorage.setItem('data','first')
+                sessionStorage.setItem('data','temporary')
+                document.cookie='keep=yes; Max-Age=3600; Secure'
+                document.cookie='session=temporary; Secure'
+                new Promise((ok,fail)=>{
+                    let req = indexedDB.open('notes',1)
+                    req.onupgradeneeded = () => req.result.createObjectStore('items').put('saved',7)
+                    req.onsuccess = () => ok(true)
+                    req.onerror = fail
+                })
+                """
+            if (p.evaluate(script) ?? "") != "true" || !p.host.flush_storage() { return false }
+            let _ = p.evaluate("localStorage.data='second'") ?? return false
+            let binary = """
+                caches.open('files').then(c=>c.put('/binary',new Response(new Uint8Array([0,255,1]),
+                    {headers:{'X-Test':'saved'},status:201}))).then(()=>true)
+                """
+            (p.evaluate(binary) ?? "") == "true"
+        })
+        assert wrote
+        let restored = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://other.test/")
+            let isolated = "caches.keys().then(a=>!a.length && localStorage.length===0 && !document.cookie)"
+            if (p.evaluate(isolated) ?? "") != "true" { return false }
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let storage = "localStorage.data==='second' && !sessionStorage.length && document.cookie==='keep=yes'"
+            if (p.evaluate(storage) ?? "") != "true" { return false }
+            let script = """
+                new Promise((ok,fail)=>{
+                    let req = indexedDB.open('notes')
+                    req.onerror = fail
+                    req.onupgradeneeded = () => ok(false)
+                    req.onsuccess = () => {
+                        let read = req.result.transaction('items').objectStore('items').get(7)
+                        read.onsuccess = () => ok(read.result==='saved')
+                    }
+                })
+                """
+            if (p.evaluate(script) ?? "") != "true" { return false }
+            let binary = """
+                caches.match('/binary').then(r=>r.status===201 && r.headers.get('x-test')==='saved' &&
+                    r.arrayBuffer().then(b=>String(new Uint8Array(b))==='0,255,1'))
+                """
+            if (p.evaluate(binary) ?? "") != "true" { return false }
+            let remove = """
+                localStorage.clear()
+                document.cookie='keep=; Max-Age=0; Secure'
+                caches.open('files').then(c=>{ globalThis.held=c; return caches.delete('files') })
+                """
+            if (p.evaluate(remove) ?? "") != "true" || !p.host.flush_storage() { return false }
+            (p.evaluate("held.match('/binary').then(r=>r.status===201)") ?? "") == "true"
+        })
+        assert restored
+        let cleared = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            (p.evaluate("caches.keys().then(a=>!a.length && localStorage.length===0 && !document.cookie)") ?? "") == "true"
+        })
+        assert cleared
+    }
+}
+
+test "connection changes reach the window once per transition" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let events = net.with_io(net.Config {}, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            p.set_online(true)
+            let _ = p.evaluate("globalThis.states=[]; window.onoffline=window.ononline=e=>states.push(e.type+'='+navigator.onLine); true") ?? return false
+            p.set_online(false)
+            p.set_online(false)
+            p.set_online(true)
+            (p.evaluate("states.join(',')") ?? "") == "\"offline=false,online=true\""
+        })
+        assert events
+    }
+}
+
+priv fn worker_version(n:str, skip:bool) -> str {
+    let before = if skip { "self.skipWaiting();" } else { "" }
+    "$before self.onfetch=e=>e.respondWith(new Response('<body>$n</body>',{headers:{'Content-Type':'text/html'}}));"
+}
+
+priv fn offline_version(mut p:web.Page, n:str) -> bool {
+    let result = p.goto_timed("https://example.test/app/",3000) ?? return false
+    p.wait(.Load, 2000) ?? return false
+    result.status == 200 && (p.evaluate("document.body.textContent") ?? "") == "\"$n\""
+}
+
+test "a changed script waits for old clients unless the worker skips waiting" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("versions")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let installed = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            install_page(mut p,worker_version("one",false))
+        })
+        assert installed
+        let waiting = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            if !offline_version(mut p,"one") { return false }
+            let _ = p.evaluate("navigator.serviceWorker.ready.then(r=>{globalThis.reg=r; return true})") ?? return false
+            p.host.io.tap.mode = .Hold
+            p.host.check_workers()
+            if !worker_reply(mut p,worker_version("two",false)) { return false }
+            p.wait(.Function("reg.waiting && reg.waiting.state==='installed'"),2000) ?? return false
+            (p.evaluate("reg.active===navigator.serviceWorker.controller") ?? "") == "true" && p.host.flush_storage()
+        })
+        assert waiting
+        let updated = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            if !offline_version(mut p,"two") { return false }
+            let _ = p.evaluate("globalThis.previous=navigator.serviceWorker.controller; true") ?? return false
+            p.host.io.tap.mode = .Hold
+            p.host.check_workers()
+            if !worker_reply(mut p,worker_version("three",true)) { return false }
+            p.wait(.Function("previous.state==='redundant' && navigator.serviceWorker.controller.state==='activated'"),2000) ?? return false
+            p.host.flush_storage()
+        })
+        assert updated
+        let last = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            if !offline_version(mut p,"three") { return false }
+            let _ = p.evaluate("navigator.serviceWorker.ready.then(r=>{globalThis.reg=r;globalThis.found=0;r.onupdatefound=()=>found++;return true})") ?? return false
+            p.host.io.tap.mode = .Hold
+            let _ = p.evaluate("globalThis.done=false; reg.update().then(()=>done=true); true") ?? return false
+            if !worker_reply(mut p,worker_version("three",true)) { return false }
+            p.wait(.Function("done"),2000) ?? return false
+            let failed_check = "reg.update().then(()=>false,()=>found===0 && reg.active===navigator.serviceWorker.controller && !reg.waiting)"
+            (p.evaluate(failed_check) ?? "") == "true"
+        })
+        assert last
+    }
+}
+
+test "a rejected database write leaves the previous value readable after restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("quota")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let rejected = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                new Promise((ok,fail)=>{
+                    let r=indexedDB.open('db',1)
+                    r.onupgradeneeded=()=>r.result.createObjectStore('records').put('original',1)
+                    r.onerror=fail
+                    r.onsuccess=()=>{
+                        let t=r.result.transaction('records','readwrite')
+                        t.oncomplete=()=>ok(false)
+                        t.onabort=()=>{
+                            let read=r.result.transaction('records').objectStore('records').get(1)
+                            read.onsuccess=()=>ok(t.error.name==='QuotaExceededError' && read.result==='original')
+                        }
+                        t.objectStore('records').put('x'.repeat(5000000),1)
+                    }
+                })
+                """
+            (p.evaluate(script) ?? "") == "true"
+        })
+        assert rejected
+        let restored = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                new Promise((ok,fail)=>{
+                    let r=indexedDB.open('db')
+                    r.onerror=fail
+                    r.onsuccess=()=>{
+                        let read=r.result.transaction('records').objectStore('records').get(1)
+                        read.onsuccess=()=>ok(read.result==='original')
+                    }
+                })
+                """
+            (p.evaluate(script) ?? "") == "true"
+        })
+        assert restored
+    }
+}
+
+test "unreadable origin data cannot be overwritten by a new empty profile" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("corrupt")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let wrote = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let _ = p.evaluate("localStorage.key1=1; caches.open('a').then(()=>true)") ?? return false
+            if !p.host.persist_step() { return false }
+            let _ = p.evaluate("localStorage.key2=2") ?? return false
+            p.host.flush_storage()
+        })
+        assert wrote
+        let files:Vec<str> = []
+        for f in std.sys.Fs.list(dir.path())? {
+            if !f.name.starts_with("storage-") && !f.name.starts_with("site-storage-") { continue }
+            let path = std.path.join(dir.path(),f.name)
+            if f.name.starts_with("storage-") { assert std.sys.Fs.read_text(path)?.contains("key2") }
+            std.sys.Fs.write_atomic(path,b"{")?
+            files.push(move path)
+        }
+        assert files.len() == 2
+        let blocked = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                (async()=>{
+                    try { localStorage.key3=3; return false } catch(e) { if(e.name!=='UnknownError')return false }
+                    try { await caches.open('b'); return false } catch(e) { return e.name==='UnknownError' }
+                })()
+                """
+            (p.evaluate(script) ?? "") == "true"
+        })
+        assert blocked
+        for path in files { assert std.sys.Fs.read_text(path)? == "{" }
+    }
+}
+
+test "a pending IndexedDB commit lets timers run and keeps completion pending" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("async-idb")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let responsive = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                globalThis.finished=false
+                globalThis.tick=false
+                let request=indexedDB.open('db',1)
+                request.onupgradeneeded=()=>request.result.createObjectStore('items').put('one',1)
+                request.onsuccess=()=>finished=true
+                true
+                """
+            let _ = p.evaluate(script) ?? return false
+            let stop = web.deadline_in(2000)
+            while !p.host.database_commit_pending() { if !p.pump(stop) { return false } }
+            // Withhold the actual disk acknowledgement while another task runs.
+            let reply = p.host.io.next_until(stop) ?? return false
+            if !(reply is .Done) { return false }
+            let _ = p.evaluate("setTimeout(()=>tick=true,10);true") ?? return false
+            p.wait(.Function("tick"),1000) ?? return false
+            if (p.evaluate("finished") ?? "") != "false" { return false }
+            p.host.backlog.push(move reply)
+            p.wait(.Function("finished"),1000) ?? return false
+            !p.host.database_commit_pending()
+        })
+        assert responsive
+    }
+}
+
+test "parallel database commits preserve both databases and a delete across restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("parallel-idb")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let created = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                Promise.all(['one','two','three'].map(name=>new Promise((ok,fail)=>{
+                    let r=indexedDB.open(name,1)
+                    r.onupgradeneeded=()=>r.result.createObjectStore('stores').put(name,1)
+                    r.onerror=fail
+                    r.onsuccess=()=>{r.result.close();ok(true)}
+                }))).then(()=>new Promise((ok,fail)=>{
+                    let r=indexedDB.deleteDatabase('two')
+                    r.onerror=fail
+                    r.onsuccess=()=>ok(true)
+                }))
+                """
+            (p.evaluate(script) ?? "") == "true"
+        })
+        assert created
+        let live = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            (p.evaluate("indexedDB.databases().then(d=>d.map(r=>r.name).sort().join(','))") ?? "") == "\"one,three\""
+        })
+        assert live
+    }
+}
+
+test "acknowledged storage writes survive without a close flush" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("committed")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let saved = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                localStorage.a='one'
+                localStorage.b='two'
+                localStorage.removeItem('a')
+                caches.open('pages').then(c=>Promise.all([
+                    c.put('/a',new Response('old')),
+                    c.put('/b',new Response('keep'))
+                ]).then(()=>c.put('/a',new Response('new')))).then(()=>true)
+                """
+            let result = p.evaluate(script) ?? return false
+            p.host.platform.session_name = ""
+            result == "true"
+        })
+        assert saved
+        let restored = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            let _ = p.set_content("<body></body>", "https://example.test/")
+            let script = """
+                Promise.all(['/a','/b'].map(path=>caches.match(path).then(r=>r.text())))
+                    .then(v=>v.join(',')==='new,keep' && localStorage.b==='two' && !localStorage.a)
+                """
+            (p.evaluate(script) ?? "") == "true"
+        })
+        assert restored
+    }
+}
+
+test "a changed import replaces an unchanged service worker entry script" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("imports")?
+        defer dir.close_quiet()
+        let config = net.Config { profile_dir:dir.path(), allow_file:false }
+        let installed = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            install_page(mut p,worker_version("one",false))
+        })
+        assert installed
+        // Seed the same installed source as a classic import. The startup
+        // navigation and every following request have no network fallback.
+        let entry = "importScripts('/app/handler.js')"
+        let old = std.json.encode(worker_version("one",false))
+        let imported = "{\"url\":\"https://example.test/app/handler.js\",\"format\":\"classic\",\"source\":$old,\"muted\":false}"
+        for f in std.sys.Fs.list(dir.path())? {
+            if !f.name.starts_with("site-storage-") { continue }
+            let path = std.path.join(dir.path(),f.name)
+            let json = std.sys.Fs.read_text(path)?
+            let fixture = json.replace(old,std.json.encode(entry)).replace("\"imports\":[]","\"imports\":[$imported]")
+            assert fixture.contains("handler.js")
+            std.sys.Fs.write_atomic(path,std.bytes.of_str(fixture))?
+        }
+        let changed = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            if !offline_version(mut p,"one") { return false }
+            let _ = p.evaluate("globalThis.first=navigator.serviceWorker.controller; true") ?? return false
+            p.host.io.tap.mode = .Hold
+            p.host.check_workers()
+            if !worker_reply(mut p,entry) { return false }
+            p.host.io.tap.mode = .Hold
+            let stop = web.deadline_in(2000)
+            while p.host.io.tap.held.is_empty() { if !p.pump(stop) { return false } }
+            if !worker_reply(mut p,worker_version("two",true),"handler.js") { return false }
+            p.wait(.Function("first.state==='redundant'"),2000) ?? return false
+            p.host.flush_storage()
+        })
+        assert changed
+        let live = net.with_io(config, { move io =>
+            let p = test_page(move io)
+            defer p.close()
+            offline_version(mut p,"two")
+        })
+        assert live
+    }
+}

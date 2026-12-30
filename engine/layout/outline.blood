@@ -154,8 +154,8 @@ priv fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, gap: f32) -> Outline {
     .Round(base.Rect { x: cx - a, y: cy - b, w: 2.0 * a, h: 2.0 * b }, [a, a, a, a], [b, b, b, b])
 }
 
-priv fn rounded_shape(c: Ctx, r: base.Rect, of: base.Rect, a: [css.Len; 4], d: [css.Len; 4], gap: f32) -> Outline {
-    let r = r
+priv fn rounded_shape(c: Ctx, radius: base.Rect, of: base.Rect, a: [css.Len; 4], d: [css.Len; 4], gap: f32) -> Outline {
+    let r = radius
     // Insets that meet leave a line, at a place in proportion to them.
     if r.w < 0.0 { r.x += r.w / 2.0; r.w = 0.0 }
     if r.h < 0.0 { r.y += r.h / 2.0; r.h = 0.0 }
@@ -184,10 +184,10 @@ priv fn moved_corner(r: f32, by: f32) -> f32 {
     r + by * (1.0 + q * q * q)
 }
 
-priv fn swollen(r: base.Rect, rx: [f32; 4], ry: [f32; 4], gap: f32) -> Outline {
-    if gap == 0.0 { return .Round(r, rx, ry) }
-    let rx = rx
-    let ry = ry
+priv fn swollen(r: base.Rect, radius_x: [f32; 4], radius_y: [f32; 4], gap: f32) -> Outline {
+    if gap == 0.0 { return .Round(r, radius_x, radius_y) }
+    let rx = radius_x
+    let ry = radius_y
     for i in 0u64..4 { rx[i] = moved_corner(rx[i], gap); ry[i] = moved_corner(ry[i], gap) }
     .Round(base.Rect { x: r.x - gap, y: r.y - gap, w: r.w + 2.0 * gap, h: r.h + 2.0 * gap }, rx, ry)
 }

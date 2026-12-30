@@ -157,12 +157,12 @@ priv fn gl_run(mut rt: js.Runtime, r: Ref, name: str, args: webgl.Args) -> webgl
         console_line(mut rt,"warn",text)
         if rt.host.tools.on && rt.host.tools.events.len() < 10_000 {
             let value = rt.str(text)
-            let args: Vec<js.Root> = [rt.root(value)]
+            let roots: Vec<js.Root> = [rt.root(value)]
             let stack = stack_here(mut rt)
             let doc = rt.host.at
             let world = world_key(rt)
             let at = rt.host.io.now_ms()
-            rt.host.tools.events.push(.Console { doc, world, kind:"warn", args, stack, at })
+            rt.host.tools.events.push(.Console { doc, world, kind:"warn", args: roots, stack, at })
         }
         edit_cv(mut rt.host.slots,r) { mut c => c.gl[0].state.warned_draw_cut_off = true }
     }
@@ -245,4 +245,3 @@ priv fn gl_result(mut rt: js.Runtime, r: Ref, context: js.Value, a: js.Args, res
         .Flags(v) => return rt.new_array([js.Value.bool(v[0]),js.Value.bool(v[1]),js.Value.bool(v[2]),js.Value.bool(v[3])])
     }
 }
-

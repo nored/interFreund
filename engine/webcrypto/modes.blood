@@ -3,6 +3,7 @@
 /// tables. This is pre-alpha cryptographic code, not audited for production.
 namespace webcrypto
 
+@derive(Copy)
 pub struct OperationError {}
 
 priv fn inv_affine(v: u8) -> u8 { v.rotate_left(1) ^ v.rotate_left(3) ^ v.rotate_left(6) ^ 5 }

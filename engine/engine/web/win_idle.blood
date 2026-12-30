@@ -1,5 +1,6 @@
 namespace web
 
+@derive(Copy)
 pub struct IdleDeadline {
     priv stop: u64 = 0
     priv timed_out: bool = false

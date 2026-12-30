@@ -2,6 +2,7 @@ namespace dom
 
 /// A valid srcset candidate. URL offsets allow clients that just need
 /// the first match to avoid allocating the full attribute or a list.
+@derive(Copy)
 pub struct SrcItem { pub from:u64, pub end:u64, pub w:f32, pub x:f32 }
 
 priv fn src_space(c:u8) -> bool { c is 9 | 10 | 12 | 13 | 32 }

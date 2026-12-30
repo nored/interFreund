@@ -173,5 +173,5 @@ priv fn webaudio_21(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 @inline(never)
 priv fn webaudio_23_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
-    rt.ret = web.OfflineAudioContext_start_rendering(mut rt, this)?
+    rt.ret = web.OfflineAudioContext_start_rendering(mut rt, this)
 }

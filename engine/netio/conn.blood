@@ -270,8 +270,16 @@ priv fn Io.conn_dial(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std
     io.conn_fail(ci, if io.conns[c].via == .Direct { .Connect } else { .Proxy }, "could not connect to $host:$port: $why")
 }
 
-pub fn Io.conn_event(mut io: Io, ci: u32, attempt: u32, gen: u32, readable: bool, writable: bool)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Process } {
+@derive(Copy)
+pub struct Readiness {
+    pub readable: bool
+    pub writable: bool
+}
+
+pub fn Io.conn_event(mut io: Io, ci: u32, attempt: u32, gen: u32, ready: Readiness)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    let readable = ready.readable
+    let writable = ready.writable
     let c = ci.to_u64()
     if c >= io.conns.len_linear() || !io.conns[c].live || io.conns[c].gen != gen { return }
     if attempt.to_u64() != MAIN_ATTEMPT {
@@ -281,8 +289,7 @@ pub fn Io.conn_event(mut io: Io, ci: u32, attempt: u32, gen: u32, readable: bool
         match try std.sys.Net.connect_finish(fd) {
             .Ok(_) => io.conn_connected(ci, move fd, true)
             .Err(e) => {
-                let _ = try std.sys.Poll.deregister_fd(mut io.poller, fd.borrow())
-                std.sys.Net.close_quiet(move fd)
+                close_polled(mut io.poller, move fd)
                 io.conns[c].why = std.text.show(e.kind)
                 io.conn_dial(ci)
             }
@@ -320,8 +327,7 @@ priv fn Io.conn_drop_dials(mut io: Io, c: u64) needs { std.sys.Net, std.sys.Poll
     while move (try io.conns[c].dials.pop_linear()) is .Ok(d) {
         let left = d
         while move (try left.pop_linear()) is .Ok(f) {
-            let _ = try std.sys.Poll.deregister_fd(mut io.poller, f.borrow())
-            std.sys.Net.close_quiet(move f)
+            close_polled(mut io.poller, move f)
         }
         Vec.drain_with(move left, { move f => std.sys.Net.close_quiet(move f) })
     }
@@ -337,7 +343,7 @@ pub fn Io.load_roots(mut io: Io) needs { std.sys.Fs, std.sys.TlsRoots } {
 pub fn Io.read_roots(io: Io) -> tls.TrustStore needs { std.sys.Fs, std.sys.TlsRoots } {
     let store = tls.TrustStore.system() ?? tls.TrustStore.new()
     for path in io.config.ca_files.clone() {
-        for der in pem_certificates(std.sys.Fs.read(path) ?? []) { let _ = try store.insert_der(der) }
+        for der in pem_certificates(std.sys.Fs.read(path) ?? []) { if (try store.insert_der(der)).is_err() { continue } }
     }
     store
 }
@@ -429,7 +435,7 @@ priv fn socks_error(code: u8) -> str {
     }
 }
 
-priv fn Io.socks_connect(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+priv fn Io.socks_connect(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll } {
     let c = ci.to_u64()
     let m = std.bytes.Bytes.new()
     m.push_bytes(b"\x05\x01\x00")
@@ -453,7 +459,7 @@ priv fn Io.socks_connect(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll,
 
 /// Use what has arrived in `mid`, stage by stage.
 priv fn Io.conn_advance(mut io: Io, ci: u32)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
     let c = ci.to_u64()
     let gen = io.conns[c].gen
     while io.conns[c].live && io.conns[c].gen == gen {
@@ -545,7 +551,7 @@ priv fn Io.conn_advance(mut io: Io, ci: u32)
 }
 
 /// Give records to the inner layer. `false` once the connection has failed.
-priv fn Io.conn_open_records(mut io: Io, ci: u32, input: [u8]) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
+priv fn Io.conn_open_records(mut io: Io, ci: u32, input: [u8]) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let c = ci.to_u64()
     let out = std.bytes.Bytes.new()
     let r = try io.conns[c].inner[0].feed(mut io.roots[0], input, mut io.conns[c].rx, mut out)
@@ -560,7 +566,7 @@ priv fn Io.conn_open_records(mut io: Io, ci: u32, input: [u8]) -> bool needs { s
 }
 
 priv fn Io.conn_tls_failed(mut io: Io, ci: u32, e: TlsError)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     // An AIA URL can point at a root. Give Windows a chance before waiting on that URL.
     // If it fails, this chain is already recorded, so the retry can fetch an intermediate.
     if std.os.target() is .Windows && io.config.windows_roots && io.check_root(ci, e.untrusted_chain) { return }
@@ -606,7 +612,7 @@ pub fn Io.conn_send(mut io: Io, c: u64) -> bool needs { std.sys.Net, std.sys.Pol
 }
 
 /// As `conn_send`, failing the connection when its socket is dead. `false` then.
-pub fn Io.conn_flush(mut io: Io, ci: u32) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+pub fn Io.conn_flush(mut io: Io, ci: u32) -> bool needs { std.sys.Net, std.sys.Poll } {
     let c = ci.to_u64()
     if io.conn_send(c) { return true }
     // The answer may have come before the socket died: a server may refuse an upload early.
@@ -621,7 +627,7 @@ pub fn Io.conn_flush(mut io: Io, ci: u32) -> bool needs { std.sys.Net, std.sys.P
 }
 
 priv fn Io.conn_read(mut io: Io, ci: u32)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
     let c = ci.to_u64()
     let gen = io.conns[c].gen
     let total: u64 = 0
@@ -656,7 +662,7 @@ priv fn Io.conn_read(mut io: Io, ci: u32)
 }
 
 /// The peer will send nothing more.
-priv fn Io.conn_eof(mut io: Io, ci: u32, why: str) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots, std.sys.Process } {
+priv fn Io.conn_eof(mut io: Io, ci: u32, why: str) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let c = ci.to_u64()
     match io.conns[c].stage {
         .Ready => io.wire_eof(ci, why)
@@ -675,8 +681,7 @@ pub fn Io.conn_shut(mut io: Io, ci: u32, polite: bool) needs { std.sys.Net, std.
         let _ = io.conn_send(c)
     }
     if move (try io.conns[c].fd.pop_linear()) is .Ok(f) {
-        let _ = try std.sys.Poll.deregister_fd(mut io.poller, f.borrow())
-        std.sys.Net.close_quiet(move f)
+        close_polled(mut io.poller, move f)
     }
     io.conns[c].outer = []
     io.conns[c].inner = []

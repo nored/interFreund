@@ -285,8 +285,7 @@ priv fn fit_any(s: Src, from: u16, n: u16, all: bool, mut at: u32, end: u32, mut
     let found: u64 = 0
     let sorted = true
     loop {
-        let hit = false
-        for i in 0..n {
+        let hit = for i in 0..n {
             if (used >> i.to_u32()) & 1 != 0 { continue }
             let a0 = at
             let n0 = out.len()
@@ -296,12 +295,11 @@ priv fn fit_any(s: Src, from: u16, n: u16, all: bool, mut at: u32, end: u32, mut
                 slots[found] = i
                 ends[found] = (out.len() - base_n).to_u32()
                 found += 1
-                hit = true
-                break
+                break true
             }
             at = a0
             out.truncate(n0)
-        }
+        } else { false }
         if !hit || found == n.to_u64() { break }
     }
     if all {

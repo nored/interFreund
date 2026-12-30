@@ -24,10 +24,11 @@ priv fn ancestors_of(h: Host) -> Vec<str> {
 /// The `frame-ancestors` directive of one serialized policy: its sources, if it has one.
 priv fn ancestor_sources(policy: str) -> Option<Vec<str>> {
     for directive in policy.split(";") {
+        let tokens = directive.split_whitespace()
+        if tokens.is_empty() { continue }
+        if tokens[0].ascii_lower_str() != "frame-ancestors" { continue }
         let words: Vec<str> = []
-        for w in directive.split_whitespace() { words.push(base.own(w)) }
-        if words.is_empty() || words[0].ascii_lower_str() != "frame-ancestors" { continue }
-        let _ = try words.remove(0)
+        for i in 1..tokens.len() { words.push(base.own(tokens[i])) }
         return .Some(words)
     }
     .None

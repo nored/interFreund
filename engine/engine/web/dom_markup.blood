@@ -9,7 +9,7 @@ priv fn markup_scripting(rt: js.Runtime) -> bool {
 
 /// "Fragment serializing": HTML or XML as the node's document is.
 priv fn markup_of(d: dom.Document, n: base.NodeId, outer: bool, scripts: bool) -> str {
-    if d.is_html(doc_of(d, n)) { html.serialize_with_scripting(d, n, outer, scripts) } else { xml_markup(d, n, outer) }
+    if d.is_html(doc_of(d, n)) { html.serialize_with(d, n, outer, html.Serialization { scripting: scripts }) } else { xml_markup(d, n, outer) }
 }
 
 pub fn Element_inner_html(rt: js.Runtime, this: base.NodeId) -> str { markup_of(rt.host.doc, this, false, markup_scripting(rt)) }
@@ -46,7 +46,7 @@ pub fn copy_room(mut rt: js.Runtime, n: base.NodeId) fails { js.Throw } {
 
 /// "Fragment parsing": `text` as it would be inside `context`, in a fragment of the same document.
 /// With `quiet` its drawings and details tell nobody: it still has to be cleaned.
-pub fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false) -> base.NodeId fails { js.Throw } {
+priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false) -> base.NodeId fails { js.Throw } {
     let doc = doc_of(rt.host.doc, context)
     let made = rt.host.doc.nodes.len()
     markup_room(mut rt, text)?
@@ -167,6 +167,7 @@ pub fn Element_insert_adjacent_html(mut rt: js.Runtime, this: base.NodeId, posit
 
 // DOMParser and XMLSerializer
 
+@derive(Copy)
 pub struct DOMParser {}
 pub fn DOMParser_new(mut rt: js.Runtime) -> Handle { add_dom_parser(mut rt, DOMParser {}) }
 
@@ -229,6 +230,7 @@ pub fn DOMParser_parse_from_string(mut rt: js.Runtime, this: Handle, text: str, 
 
 pub fn Document_parse_html_unsafe(mut rt: js.Runtime, text: str) -> base.NodeId { parse_html_document(mut rt, text, html.Options {}) }
 
+@derive(Copy)
 pub struct XMLSerializer {}
 pub fn XMLSerializer_new(mut rt: js.Runtime) -> Handle { add_xml_serializer(mut rt, XMLSerializer {}) }
 pub fn XMLSerializer_serialize_to_string(rt: js.Runtime, this: Handle, root: base.NodeId) -> str {

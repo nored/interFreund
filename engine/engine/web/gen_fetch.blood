@@ -219,7 +219,7 @@ pub fn call_fetch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             }
             78 => fetch_78(mut rt, a)?
             79 => fetch_79(mut rt, a)?
-            80 => fetch_80(mut rt, a)?
+            80 => fetch_80(mut rt, a)
             81 => fetch_81(mut rt, a)?
             // Request.method
             82 => {
@@ -823,7 +823,7 @@ priv fn fetch_79(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of Headers
 @inline(never)
-priv fn fetch_80(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn fetch_80(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.Headers_pair_at(rt, this, i)

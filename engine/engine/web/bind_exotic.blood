@@ -36,14 +36,14 @@ priv fn handle_property(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.
     if op == js.EXOTIC_KEYS {
         let keys: Vec<js.Key> = []
         if indexed {
-            let count = web.indexed_len(mut rt, c, r.ix)?
+            let count = web.indexed_len(mut rt, c, r.ix)
             for i in 0u32..count {
                 if i & 1023 == 0 { rt.poll()? }
                 keys.push(js.Key.index(i))
             }
         }
         if named {
-            let names = web.named_keys(mut rt, c, r.ix)?
+            let names = web.named_keys(mut rt, c, r.ix)
             for name in names {
                 let k = if c == web.CLS_STORAGE { rt.to_key(web.storage_js(mut rt, name))? } else { rt.key(name) }
                 if !(indexed && k.is_index()) && visible(mut rt, o, k, flags)? { keys.push(k) }
@@ -68,12 +68,12 @@ priv fn handle_property(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.
         rt.ret = js.TRUE
         return true
     }
-    if ix && key.ix() >= web.indexed_len(mut rt, c, r.ix)? { return false }
-    let x = if ix { web.indexed_get(mut rt, c, r.ix, key.ix())? } else { web.named_get(mut rt, c, r.ix, name)? }
+    if ix && key.ix() >= web.indexed_len(mut rt, c, r.ix) { return false }
+    let x = if ix { web.indexed_get(mut rt, c, r.ix, key.ix()) } else { web.named_get(mut rt, c, r.ix, name)? }
     if x == js.EMPTY { return false }
     if op == js.EXOTIC_DELETE {
         if !ix && web.has_named_delete(c) {
-            web.named_delete(mut rt, c, r.ix, name)?
+            web.named_delete(mut rt, c, r.ix, name)
             rt.ret = js.TRUE
         } else { rt.ret = js.Value.bool(!ix && (c == web.CLS_CSS_STYLE_PROPERTIES || c == web.CLS_CSS_STYLE_DECLARATION)) } // Chrome lets a style's names be deleted, without effect.
         return true

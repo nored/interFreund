@@ -9,6 +9,7 @@ priv struct WinNavigation {
     burst: u32 = 0
 }
 
+@derive(Copy)
 pub struct Location { priv ancestors: js.Value = js.UNDEFINED }
 pub fn Location.trace(l: Location, mut m: Trace) { m.value(l.ancestors) }
 pub fn Window_origin(rt: js.Runtime) -> str { frame_origin(rt.host, rt.host.at) }

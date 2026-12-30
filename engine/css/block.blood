@@ -163,8 +163,7 @@ pub fn Block.remove_property(mut b: Block, name: str) -> str {
     let decls = std.mem.take(mut b.declarations)
     for d in move decls {
         if same_name(d.name, name) || covers(id, d.id) { continue }
-        let split = false
-        for f in d.fields { if covers(id, f.id) { split = true; break } }
+        let split = for f in d.fields { if covers(id, f.id) { break true } } else { false }
         if !split { b.declarations.push(move d); continue }
         // Removing a component of a shorthand must keep its other components.
         for f in d.fields {

@@ -79,7 +79,7 @@ priv struct FitPoint {
     old: i64 = 0, new: i64 = 0
 }
 
-@derive(Copy)
+
 priv struct FitRun {
     dir: i8, first: u32, last: u32
     low: i64, high: i64, left: i64, right: i64, on_left: i64 = 32000, on_right: i64 = -32000
@@ -271,7 +271,7 @@ priv fn find_runs(mut g: FitGlyph, start: u32) {
                 r.last = point
                 let k = g.runs.len()
                 if have && g.runs[k - 1].last == r.first { join_runs(mut g.runs[k - 1], r, g.points[r.first].into == p.into) }
-                else { g.runs.push(r) }
+                else { g.runs.push(r.clone()) }
                 have = true
                 open = false
             }
@@ -562,7 +562,7 @@ priv fn fit_edges(mut g: FitGlyph, mut edges: Vec<FitEdge>, mut order: Vec<u32>,
                 if e.at < at || e.at == at && r.dir == g.major { break }
                 k -= 1
             }
-            let _ = try order.insert(k, found)
+            if (try order.insert(k, found)).is_err() { return }
         }
         g.runs[i].edge = found
     }

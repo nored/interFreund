@@ -239,7 +239,7 @@ priv fn preload_heard(mut h: Host, id: u64, ok: bool) {
     while i < h.view.spec.waiting.len() {
         if h.view.spec.waiting[i].0 != id { i += 1; continue }
         let owner = h.view.spec.waiting[i].1
-        let _ = try h.view.spec.waiting.remove(i)
+        let _ = h.view.spec.waiting.try_remove(i)
         if h.o.scripts { h.view.scripts.resources.push((owner, ok)) }
     }
 }

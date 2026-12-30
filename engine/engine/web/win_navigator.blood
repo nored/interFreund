@@ -214,7 +214,9 @@ pub fn Notification_request_permission(mut rt: js.Runtime, cb: js.Value) -> js.V
 }
 pub fn Navigator_geolocation(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_GEOLOCATION) }
 pub struct GeolocationCoordinates { priv latitude: f64 = 0.0, priv longitude: f64 = 0.0, priv accuracy: f64 = 0.0, priv altitude: Option<f64> = .None, priv altitude_accuracy: Option<f64> = .None, priv heading: Option<f64> = .None, priv speed: Option<f64> = .None }
+@derive(Copy)
 pub struct GeolocationPosition { priv coords: Handle = NO_HANDLE, priv at: f64 = 0.0 }
+@derive(Copy)
 pub struct GeolocationPositionError { priv code: u16 = 1 }
 pub fn GeolocationCoordinates_latitude(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.geolocation_coordinates.at[this.ix].latitude }
 pub fn GeolocationCoordinates_longitude(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.geolocation_coordinates.at[this.ix].longitude }
@@ -236,7 +238,7 @@ pub fn GeolocationCoordinates_to_json(mut rt: js.Runtime, this: Handle) -> js.Va
 pub fn GeolocationPosition_coords(rt: js.Runtime, this: Handle) -> Handle { rt.host.slots.geolocation_position.at[this.ix].coords }
 pub fn GeolocationPosition_timestamp(rt: js.Runtime, this: Handle) -> f64 { rt.host.slots.geolocation_position.at[this.ix].at }
 pub fn GeolocationPosition_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
-    let p = rt.host.slots.geolocation_position.at[this.ix].clone()
+    let p = rt.host.slots.geolocation_position.at[this.ix]
     let o = rt.new_object()
     let coords = GeolocationCoordinates_to_json(mut rt, p.coords)
     win_put(mut rt, o, "coords", coords)

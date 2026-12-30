@@ -92,7 +92,10 @@ pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> 
     }
     let out = scan_query(mut rt, root, c, first)
     if out.len() <= QUERY_LIMIT {
-        while rt.host.dom.query_reads.len() <= slot { rt.host.dom.query_reads.push(.None) }
+        if rt.host.dom.query_reads.len() < (slot).to_u64() + 1 {
+            rt.host.dom.query_reads.reserve((slot).to_u64() + 1 - rt.host.dom.query_reads.len())
+            while rt.host.dom.query_reads.len() <= slot { rt.host.dom.query_reads.push(.None) }
+        }
         rt.host.dom.query_reads[slot] = .Some(QueryRead { selector: c, root, version,
             complete: !first || out.is_empty(), nodes: out.clone() })
     }

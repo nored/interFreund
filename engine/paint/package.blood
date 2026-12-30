@@ -5,6 +5,6 @@ Package {
     deps: [
         Dep { name: "avif" }
         Dep { name: "base" }, Dep { name: "dom" }, Dep { name: "css" }, Dep { name: "fonts" }, Dep { name: "raster" }
-        Dep { name: "layout" }, Dep { name: "image", source: .Blood }, Dep { name: "color", source: .Blood }
+        Dep { name: "layout" }, Dep { name: "image" }, Dep { name: "color" }
     ]
 }

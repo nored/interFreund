@@ -308,7 +308,7 @@ pub fn call_cssom(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
                 let r = web.FontFaceSet_status(rt, this)
                 rt.ret = web.bind.text(mut rt, r.text())
             }
-            180 => cssom_180(mut rt, a)?
+            180 => cssom_180(mut rt, a)
             181 => cssom_181(mut rt, a)?
             // FontFaceSet.size
             182 => {
@@ -1418,7 +1418,7 @@ priv fn cssom_176_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of FontFaceSet
 @inline(never)
-priv fn cssom_180(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn cssom_180(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.FontFaceSet_pair_at(mut rt, this, i)
@@ -1475,7 +1475,7 @@ priv fn cssom_224(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x1: web.TextOrBufferSource = web.TextOrBufferSource.from_js(mut rt, v1)?
     let v2 = web.bind.arg(rt, a, 2)
     let x2: web.FontFaceDescriptors = web.FontFaceDescriptors.from_js(mut rt, v2)?
-    let r = web.FontFace_new(mut rt, x0, x1, x2)?
+    let r = web.FontFace_new(mut rt, x0, x1, x2)
     rt.ret = web.bind.construct_slot(mut rt, target, web.CLS_FONT_FACE, r)?
 }
 

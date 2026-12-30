@@ -135,6 +135,7 @@ priv fn score_single(b: [u8], runs: Vec<(u64, u64)>, table: Vec<u32>, western: b
     s
 }
 
+@derive(Copy)
 priv enum East { Japanese, Simplified, Traditional, Korean }
 
 /// The same for encodings with two bytes to a character. What isn't in the samples counts by how common its part

@@ -7,7 +7,6 @@ namespace webcrypto
 /// One modulus m of a curve, its field prime or its group order, with what Montgomery
 /// arithmetic on it needs (Montgomery 1985). R is 2^(64·limbs), and a number x below m is
 /// worked on as x·R mod m, its Montgomery form.
-@derive(Copy)
 priv struct P521Mod {
     /// Limbs in use: 9 on P-521. The rest are zero in every number.
     priv limbs: u64
@@ -29,7 +28,6 @@ priv struct P521Affine { priv guard: WipeGuard, priv x: [u64; 9], priv y: [u64; 
 
 /// Public domain parameters of y^2 = x^3 - 3x + b over `p` with generator `(gx, gy)` of prime
 /// order `n`, all in Montgomery form (no secrets).
-@derive(Copy)
 priv struct P521Curve { priv p: P521Mod, priv n: P521Mod, priv b: [u64; 9], priv gx: [u64; 9], priv gy: [u64; 9] }
 
 /// The Montgomery constants of an odd modulus above 1, worked out from the modulus alone.
@@ -44,7 +42,6 @@ priv fn p521_mod_new(limbs: u64, m: [u64; 9]) -> P521Mod {
 }
 
 /// The limbs of a sum or a difference, and the carry or borrow out of its top limb.
-@derive(Copy)
 priv struct P521Sum { priv limbs: [u64; 9], priv carry: u64 }
 
 /// a + b over the low `limbs` limbs.

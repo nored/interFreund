@@ -21,8 +21,7 @@ priv fn shadow_sheets(mut e: Engine, d: dom.Document) {
             if d.is_element(j, base.atom.STYLE) {
                 let media = attribute(d, j, "media")
                 let active = !(media is .Some(m) && !media_matches(e.media, m))
-                let supplied = false
-                for sh in e.sheets { if sh.owner == j { supplied = true; break } }
+                let supplied = for sh in e.sheets { if sh.owner == j { break true } } else { false }
                 if active && !supplied {
                     let sh = parse_document_sheet(d.text_content(j), if d.base_url == "" { d.url } else { d.base_url }, d.quirks)
                     sh.tree = root

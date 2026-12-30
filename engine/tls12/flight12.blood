@@ -80,7 +80,7 @@ priv fn seal12(mut c: Conn) fails { Error } {
     c.shared = secret
     c.shared_len = 48
     wipe(mut secret)
-    for i in 0..block.len() { block[i] = 0 }
+    for byte in mut block { byte = 0 }
 }
 
 /// In TLS 1.2 an ECDSA code names the hash only, not the curve (RFC 8446 4.2.3).

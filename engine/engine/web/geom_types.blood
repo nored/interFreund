@@ -2,6 +2,7 @@
 namespace web
 
 /// `owner` is the element whose `viewBox` this is.
+@derive(Copy)
 pub struct DOMRectReadOnly { pub x: f64 = 0.0, pub y: f64 = 0.0, pub width: f64 = 0.0, pub height: f64 = 0.0, priv owner: base.NodeId = base.NO_NODE }
 priv fn rect_changed(mut rt: js.Runtime, this: Handle) {
     let r: view DOMRectReadOnly = rt.host.slots.dom_rect_read_only.at[this.ix]
@@ -55,7 +56,7 @@ priv fn num_field(mut rt: js.Runtime, o: js.Value, name: str, v: f64) {
 }
 pub fn DOMRectReadOnly_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
     let o = rt.new_object()
-    let r = rt.host.slots.dom_rect_read_only.at[this.ix].clone()
+    let r = rt.host.slots.dom_rect_read_only.at[this.ix]
     num_field(mut rt, o, "x", r.x)
     num_field(mut rt, o, "y", r.y)
     num_field(mut rt, o, "width", r.width)
@@ -77,6 +78,7 @@ pub fn DOMRectList_item(rt: js.Runtime, this: Handle, i: u32) -> Handle {
 }
 
 /// `owner` is the SVGPointList the point is in.
+@derive(Copy)
 pub struct DOMPointReadOnly { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0, pub w: f64 = 1.0, priv owner: js.Value = js.UNDEFINED }
 pub fn DOMPointReadOnly.trace(p: DOMPointReadOnly, mut m: Trace) { m.value(p.owner) }
 pub fn DOMPointReadOnly_new(mut rt: js.Runtime, x: f64, y: f64, z: f64, w: f64) -> Handle { add_dom_point_read_only(mut rt, DOMPointReadOnly { x, y, z, w }) }
@@ -105,7 +107,7 @@ pub fn DOMPoint_set_z(mut rt: js.Runtime, this: Handle, v: f64) { rt.host.slots.
 pub fn DOMPoint_set_w(mut rt: js.Runtime, this: Handle, v: f64) { rt.host.slots.dom_point_read_only.at[this.ix].w = v }
 pub fn DOMPointReadOnly_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
     let o = rt.new_object()
-    let p = rt.host.slots.dom_point_read_only.at[this.ix].clone()
+    let p = rt.host.slots.dom_point_read_only.at[this.ix]
     num_field(mut rt, o, "x", p.x)
     num_field(mut rt, o, "y", p.y)
     num_field(mut rt, o, "z", p.z)
@@ -114,12 +116,13 @@ pub fn DOMPointReadOnly_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
 }
 pub fn DOMPointReadOnly_matrix_transform(mut rt: js.Runtime, this: Handle, matrix: DOMMatrixInit) -> Handle fails { js.Throw } {
     let m = matrix_from_init(mut rt, matrix)?
-    let p = rt.host.slots.dom_point_read_only.at[this.ix].clone()
+    let p = rt.host.slots.dom_point_read_only.at[this.ix]
     let q = m.point(p.x, p.y, p.z, p.w)
     DOMPoint_new(mut rt, q[0], q[1], q[2], q[3])
 }
 
 /// The four points are objects of their own that scripts may change.
+@derive(Copy)
 pub struct DOMQuad { pub p: [js.Value; 4] = [js.UNDEFINED; 4] }
 pub fn DOMQuad.trace(q: DOMQuad, mut m: Trace) { for i in 0..4 { m.value(q.p[i]) } }
 priv fn quad_of(mut rt: js.Runtime, ps: [[f64; 4]; 4]) -> Handle {
@@ -174,17 +177,17 @@ pub fn DOMQuad_to_json(mut rt: js.Runtime, this: Handle) -> js.Value {
 /// `structuredClone` of a geometry object, undefined for anything else.
 pub fn geom_clone(mut rt: js.Runtime, r: Ref) -> js.Value {
     if r.cls >= CLS_DOM_RECT_READ_ONLY && r.cls <= CLS_DOM_RECT_READ_ONLY_END {
-        let h = rect_as(mut rt, rt.host.slots.dom_rect_read_only.at[r.ix].clone(), r.cls)
+        let h = rect_as(mut rt, rt.host.slots.dom_rect_read_only.at[r.ix], r.cls)
         return wrap_dom_rect_read_only(mut rt, h)
     }
     if r.cls >= CLS_DOM_POINT_READ_ONLY && r.cls <= CLS_DOM_POINT_READ_ONLY_END {
-        let p = rt.host.slots.dom_point_read_only.at[r.ix].clone()
+        let p = rt.host.slots.dom_point_read_only.at[r.ix]
         let h = add_dom_point_read_only(mut rt, move p)
         rt.host.slots.dom_point_read_only.cls[h.ix] = r.cls
         return wrap_dom_point_read_only(mut rt, h)
     }
     if r.cls >= CLS_DOM_MATRIX_READ_ONLY && r.cls <= CLS_DOM_MATRIX_READ_ONLY_END {
-        let h = add_dom_matrix_read_only(mut rt, rt.host.slots.dom_matrix_read_only.at[r.ix])
+        let h = add_dom_matrix_read_only(mut rt, rt.host.slots.dom_matrix_read_only.at[r.ix].clone())
         rt.host.slots.dom_matrix_read_only.cls[h.ix] = r.cls
         return wrap_dom_matrix_read_only(mut rt, h)
     }

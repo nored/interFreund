@@ -97,7 +97,7 @@ pub fn Decls.add(mut d: Decls, x: Declaration, parsing: bool) -> bool {
         if find(d, one.id, one.name) is .Some(i) {
             if parsing {
                 if d.items[i].important && !one.important { continue }
-                let _ = try d.items.remove(i)
+                let _ = d.items.try_remove(i)
                 d.items.push(move one)
                 changed = true
             } else {
@@ -478,11 +478,10 @@ pub fn Decls.serialize(d: Decls) -> str {
         for s in 0..SHORTS.len() {
             let sh = SHORTS[s]
             if sh.n == 0 || sh.n > n || sh.kind is .SlashPairs { continue }
-            let all = true
-            for j in 0..sh.n {
+            let all = for j in 0..sh.n {
                 let id = SHORT_LONGS[sh.from + j]
-                if have[id / 64] >> (id % 64) & 1 == 0 { all = false; break }
-            }
+                if have[id / 64] >> (id % 64) & 1 == 0 { break false }
+            } else { true }
             if all { whole.push(N_LOGICAL_END + s.to_u16()) }
         }
         // The widest first; among equals the table's order.
@@ -499,8 +498,7 @@ pub fn Decls.serialize(d: Decls) -> str {
     for x in d.items {
         if x.id == 0 { put(mut out, x.name, val_text(x.v), x.important); continue }
         if done[x.id / 64] >> (x.id % 64) & 1 != 0 { continue }
-        let used = false
-        for s in whole {
+        let used = for s in whole {
             if !short_has(s, x.id) || s is prop.WEBKIT_BORDER_IMAGE { continue }
             let sh = SHORTS[s - N_LOGICAL_END]
             let free = true
@@ -516,9 +514,8 @@ pub fn Decls.serialize(d: Decls) -> str {
                 let id = SHORT_LONGS[sh.from + j]
                 done[id / 64] |= 1u64 << (id % 64)
             }
-            used = true
-            break
-        }
+            break true
+        } else { false }
         if used { continue }
         done[x.id / 64] |= 1u64 << (x.id % 64)
         put(mut out, PROP_NAMES[x.id], if x.short != 0 { "" } else { declaration_value(x.id,x.v) }, x.important)

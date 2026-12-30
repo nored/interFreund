@@ -10,13 +10,13 @@ pub fn copy_window(mut heaps: Vec<Runtime>, source: Runtime) -> bool {
     if source.host.io.waker.is_some() || !source.units.is_empty() || source.worlds
         || !source.jobs.is_empty() || !source.frames.is_empty() || source.realms.len() != 1
         || !source.peer_heaps.is_empty_linear() || !source.buffers.is_empty() { return false }
-    let h = web.Host.offline() ?? return false
+    let h = web.Host.offline()
     h.bindings = source.host.bindings.clone()
     let rt = uninitialized(move h)
     rt.recursion_guard = source.recursion_guard
     rt.native_limit = source.native_limit
     rt.max_depth = source.max_depth
-    rt.module_loader = source.module_loader.clone()
+    rt.module_loader = source.module_loader
     rt.exotic_mod = source.exotic_mod
     rt.mods = source.mods.clone()
     rt.core_mods = source.core_mods

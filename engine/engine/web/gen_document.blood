@@ -697,5 +697,5 @@ priv fn document_179(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x5: bool = if v5 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v5) }
     let v6 = web.bind.arg(rt, a, 6)
     let x6: bool = if v6 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v6) }
-    rt.ret = web.bind.boolean(web.Window_find(mut rt, x0, x1, x2, x3, x4, x5, x6))
+    rt.ret = web.bind.boolean(web.Window_find(mut rt, x0, web.FindOptions { exact: x1, backwards: x2, wrap: x3, whole: x4, frames: x5, dialog: x6 }))
 }

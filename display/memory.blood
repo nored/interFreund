@@ -83,8 +83,3 @@ priv fn heap_mib(m: Memory, frame_kib: u64) -> u64 {
     // Layout, decoded images, raster surfaces and networking also need RAM.
     std.num.clamp(std.num.min(headroom, rss_limit(m)) / (2 * KIB_PER_MIB), 16, 96)
 }
-
-priv fn can_capture(m: Memory, frame_kib: u64) -> bool {
-    // Defer optional full-frame readback and PNG encoding under pressure.
-    m.available != std.u64.MAX && m.available >= reserve(m, frame_kib) + 3 * frame_kib
-}

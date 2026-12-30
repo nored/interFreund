@@ -184,7 +184,7 @@ pub fn DataTransferItemList_remove(mut rt: js.Runtime, this: Handle, i: u32) fai
         let files = unwrap(rt, rt.host.slots.data_transfer_item_list.at[this.ix].files)
         for j in 0..rt.host.slots.file_list.at[files.ix].files.len() {
             if rt.host.slots.file_list.at[files.ix].files[j] == f {
-                let _ = try rt.host.slots.file_list.at[files.ix].files.remove(j)
+                let _ = rt.host.slots.file_list.at[files.ix].files.try_remove(j)
                 break
             }
         }

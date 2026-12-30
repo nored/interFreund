@@ -286,10 +286,9 @@ priv fn only_known_parts(text: str) -> bool {
     while (try text[at..].find("::-webkit-")).ok() is .Some(i) {
         at += i + 10
         let rest: view str = text[at..]
-        let known = false
-        for x in ["scrollbar","resizer","search-cancel-button","search-results","inner-spin-button","outer-spin-button","clear-button","calendar-picker-indicator","slider-","meter-","progress-","media-","datetime-edit","date-and-time-value","file-upload-button","input-placeholder","color-swatch","textfield-decoration-container"] {
-            if rest.starts_with(x) { known = true; break }
-        }
+        let known = for x in ["scrollbar","resizer","search-cancel-button","search-results","inner-spin-button","outer-spin-button","clear-button","calendar-picker-indicator","slider-","meter-","progress-","media-","datetime-edit","date-and-time-value","file-upload-button","input-placeholder","color-swatch","textfield-decoration-container"] {
+            if rest.starts_with(x) { break true }
+        } else { false }
         if !known { return false }
     }
     true

@@ -90,7 +90,10 @@ priv fn wrapper_class(mut h: Host, n: base.NodeId) -> u16 {
     if tag < h.bindings.tags.len() && h.bindings.tags[tag] != 0 { return h.bindings.tags[tag] }
     let c = node_class(h.doc, n)
     if tag < 65536 {
-        while h.bindings.tags.len() <= tag { h.bindings.tags.push(0) }
+        if h.bindings.tags.len() < tag + 1 {
+            h.bindings.tags.reserve(tag + 1 - h.bindings.tags.len())
+            while h.bindings.tags.len() <= tag { h.bindings.tags.push(0) }
+        }
         h.bindings.tags[tag] = c
     }
     c

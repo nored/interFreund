@@ -1,6 +1,8 @@
 namespace web
 
+@derive(Copy)
 pub struct CountQueuingStrategy { pub high: f64 = 0.0, pub size: js.Value = js.UNDEFINED }
+@derive(Copy)
 pub struct ByteLengthQueuingStrategy { pub high: f64 = 0.0, pub size: js.Value = js.UNDEFINED }
 pub fn CountQueuingStrategy.trace(s: CountQueuingStrategy, mut m: Trace) { m.value(s.size) }
 pub fn ByteLengthQueuingStrategy.trace(s: ByteLengthQueuingStrategy, mut m: Trace) { m.value(s.size) }
@@ -139,7 +141,7 @@ priv fn pipe_finish(mut rt: js.Runtime, state: js.Value, failed: bool, result: j
     let p = rt.hidden(state,5)
     let signal = unwrap(rt,rt.hidden(state,8))
     let listener = rt.hidden(state,9)
-    if signal.cls == CLS_ABORT_SIGNAL { let _ = try EventTarget_remove_event_listener(mut rt,signal,"abort",listener,js.UNDEFINED) }
+    if signal.cls == CLS_ABORT_SIGNAL { remove_listener(mut rt, signal, "abort", listener, false) }
     ReadableStreamDefaultReader_release_lock(mut rt,reader)
     WritableStreamDefaultWriter_release_lock(mut rt,writer)
     if failed { rt.reject(p,result) } else { rt.resolve(p,js.UNDEFINED) }
@@ -166,7 +168,7 @@ priv fn pipe_actions(mut rt: js.Runtime, state: js.Value) fails { js.Throw } {
         }
     }
     if cause is 33 | 36 && flags & 2 == 0 && (cause != 36 || rt.host.slots.writable_stream.at[dest.ix].failure.is_empty()) {
-        tasks.push(write_abort(mut rt,dest,reason)?)
+        tasks.push(write_abort(mut rt,dest,reason))
     }
     if cause is 34 | 36 && flags & 4 == 0 && !read_done(rt.host.slots.readable_stream.at[source.ix]) {
         tasks.push(read_cancel(mut rt,source,reason))

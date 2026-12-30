@@ -480,7 +480,7 @@ priv fn call_html_block_1(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             265 => html_265(mut rt, a)?
             266 => html_266(mut rt, a)?
-            267 => html_267(mut rt, a)?
+            267 => html_267(mut rt, a)
             268 => html_268(mut rt, a)?
             269 => html_269(mut rt, a)?
             // CustomStateSet.clear
@@ -3325,7 +3325,7 @@ priv fn call_html_block_7(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             2002 => html_2002(mut rt, a)?
             2003 => html_2003(mut rt, a)?
-            2004 => html_2004(mut rt, a)?
+            2004 => html_2004(mut rt, a)
             2006 => {
                 try {
                     html_2006_do(mut rt, a)?
@@ -4666,7 +4666,7 @@ priv fn html_266(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// the i-th pair of CustomStateSet
 @inline(never)
-priv fn html_267(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn html_267(mut rt: js.Runtime, a: js.Args) {
     let this = web.bind.iter_slot(rt, a)
     let i = web.bind.iter_index(rt, a)
     let r = web.CustomStateSet_pair_at(rt, this, i)
@@ -6851,7 +6851,7 @@ priv fn html_1245(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let x2: bool = if v2 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v2) }
     let v3 = web.bind.arg(rt, a, 3)
     let x3: bool = if v3 == js.UNDEFINED { false } else { web.bind.to_bool(rt, v3) }
-    let r = web.Option_new(mut rt.host.doc, x0, x1, x2, x3)
+    let r = web.Option_new(mut rt.host.doc, x0, x1, web.OptionSelection { default_selected: x2, selected: x3 })
     rt.ret = web.wrap_node(mut rt, r)
 }
 
@@ -8642,7 +8642,7 @@ priv fn html_2003(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// PushManager.supportedContentEncodings
 @inline(never)
-priv fn html_2004(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn html_2004(mut rt: js.Runtime, a: js.Args) {
     let r = web.PushManager_supported_content_encodings()
     rt.ret = web.gen.from_text_list(mut rt, r)
 }

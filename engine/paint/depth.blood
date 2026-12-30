@@ -2,7 +2,7 @@
 /// matrices, not a resampled copy of each intermediate z=0 plane.
 namespace paint
 
-@derive(Copy)
+
 priv struct Spatial {
     matrix: [f32;16]
     center: f32

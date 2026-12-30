@@ -46,7 +46,7 @@ pub fn verify_curve(k: Key, hash: str, message: [u8], sig: [u8]) -> bool {
     }
     let size = curve_size(k.curve)
     if !is_ec(k.curve) || sig.len() != size*2 { return false }
-    let h = digest(hash, message) catch { _ => return false }
+    let h = digest(hash, message) ?? return false
     if k.curve == "P-521" { return p521_verify(k.point,h,sig) }
     let c: Curve = if k.curve == "P-256" { .P256 } else { .P384 }
     ec_verify_raw(c, k.point, h, sig[..size], sig[size..])
@@ -140,10 +140,10 @@ pub fn verify_rsa(k: Key, hash: str, pss: bool, message: [u8], signature: [u8], 
     if k.rsa.len() != 2 || !rsa_key_ok(k.rsa[0], k.rsa[1]) { return false }
     let rep: [u8; 1024] = [0; 1024]
     if (try rsa_vp1_into(k.rsa[0], k.rsa[1], RSA_MIN_E, signature, mut rep)).is_err() { return false }
-    let h = digest(hash, message) catch { _ => return false }
+    let h = digest(hash, message) ?? return false
     let size = k.rsa[0].len()
     if !pss {
-        let want = pkcs1_em(hash,h,size) catch { _ => return false }
+        let want = pkcs1_em(hash,h,size) ?? return false
         return std.crypto.ct_eq(want, rep[..size])
     }
     let bits = rsa_bits(k.rsa[0])-1
@@ -159,7 +159,7 @@ pub fn verify_rsa(k: Key, hash: str, pss: bool, message: [u8], signature: [u8], 
     let sep = end-salt_len.to_u64()-1
     for j in start..sep { if rep[j] != 0 { return false } }
     if rep[sep] != 1 { return false }
-    let want = pss_hash(hash,h,rep[sep+1..end]) catch { _ => return false }
+    let want = pss_hash(hash,h,rep[sep+1..end]) ?? return false
     std.crypto.ct_eq(want, tag)
 }
 

@@ -150,7 +150,7 @@ priv fn stream_perform(mut rt: js.Runtime, f: StreamFlight, arg: js.Value) -> js
     }
 }
 
-priv fn stream_deliver(mut rt: js.Runtime, f: StreamFlight, mut graph: WireGraph) fails { js.Throw } {
+priv fn stream_deliver(mut rt: js.Runtime, f: StreamFlight, mut graph: WireGraph) {
     if f.op <= 84 {
         let p = try {
             let arg = wire_decode(mut rt,mut graph)?

@@ -93,7 +93,10 @@ pub fn name_value(mut rt: js.Runtime, a: base.Atom) -> js.Value {
     let v = web.bind.atom_text(mut rt, a)
     let _ = rt.root(v)
     let need = a.ix.to_u64() + 1
-    while rt.host.dom.names.len() < need { rt.host.dom.names.push(js.EMPTY) }
+    if rt.host.dom.names.len() < need {
+        rt.host.dom.names.reserve(need - rt.host.dom.names.len())
+        while rt.host.dom.names.len() < need { rt.host.dom.names.push(js.EMPTY) }
+    }
     rt.host.dom.names[a.ix] = v
     v
 }
@@ -105,7 +108,10 @@ pub fn upper_value(mut rt: js.Runtime, a: base.Atom) -> js.Value {
     let v = rt.str(s)
     let _ = rt.root(v)
     let need = a.ix.to_u64() + 1
-    while rt.host.dom.upper.len() < need { rt.host.dom.upper.push(js.EMPTY) }
+    if rt.host.dom.upper.len() < need {
+        rt.host.dom.upper.reserve(need - rt.host.dom.upper.len())
+        while rt.host.dom.upper.len() < need { rt.host.dom.upper.push(js.EMPTY) }
+    }
     rt.host.dom.upper[a.ix] = v
     v
 }
@@ -177,6 +183,7 @@ pub fn valid_doctype_name(s: str) -> bool {
     true
 }
 
+@derive(Copy)
 pub struct QName { pub ns: dom.Namespace, pub prefix: base.Atom, pub name: base.Atom }
 
 /// The DOM Standard's "validate and extract".

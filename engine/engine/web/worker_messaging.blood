@@ -1,5 +1,6 @@
 namespace web
 
+@derive(Copy)
 pub struct MessageChannel { priv first: js.Value = js.NULL, priv second: js.Value = js.NULL }
 pub struct MessagePort { priv route: u32 = NO_SLOT, priv worker: u32 = NO_SLOT, priv remote_doc: u32 = 0, priv remote: u32 = 0, priv peer: js.Value = js.NULL, priv closed: bool = false, priv started: bool = false, priv pending: Vec<js.Value> = [] }
 pub struct BroadcastChannel { priv name: str = "", priv closed: bool = false, priv id: u64 = 0 }

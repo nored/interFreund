@@ -678,8 +678,7 @@ priv fn enter_scope(mut b: Builder, u: Unit, scope: u32) {
             .Callee | .FunctionName => b.emit(MOV, r, 3, 0)
             .Arguments => b.emit(TO_ARGS, r, 0, 0)
             .Var if s.kind is .FunctionBody => {
-                let found = false
-                for other in u.tree.list(u.tree.scopes[s.parent].bindings) {
+                let found = for other in u.tree.list(u.tree.scopes[s.parent].bindings) {
                     let outer = u.tree.bindings[other]
                     if outer.name != binding.name || !(outer.kind is .Param | .Arguments) { continue }
                     if b.locals.lookup(other) is .Some(reg) { b.emit(MOV, r, reg, 0) }
@@ -687,9 +686,8 @@ priv fn enter_scope(mut b: Builder, u: Unit, scope: u32) {
                         let (levels, slot) = address(b, u, other)
                         if levels != NIL { b.emit(SCOPED, r, levels, slot) } else { b.emit(READ, r, binding.name, 0) }
                     }
-                    found = true
-                    break
-                }
+                    break true
+                } else { false }
                 if !found { b.load(r, UNDEFINED) }
             }
             .Var | .Function => clear(mut b, r, 0)
@@ -1572,7 +1570,7 @@ priv fn patch_jumps(mut b: Builder, again: bool) {
         let j = b.jumps[i]
         if j.target == b.loops.len() - 1 && j.again == again {
             b.patch(j.at)
-            let _ = try b.jumps.swap_remove(i)
+            if (try b.jumps.swap_remove(i)).is_err() { return }
         } else { i += 1 }
     }
 }

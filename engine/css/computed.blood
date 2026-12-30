@@ -149,6 +149,7 @@ pub enum Image {
     Between { x0: Len, y0: Len, r0: f32, x1: Len, y1: Len, r1: f32, radial: bool, stops: Vec<(f32, base.Color)> }
 }
 
+@derive(Copy)
 pub enum Composite { Add, Subtract, Intersect, Exclude }
 
 /// One layer of a background or a mask.

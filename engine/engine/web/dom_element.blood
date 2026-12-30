@@ -158,7 +158,7 @@ priv fn detach_attr_node(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns
         let v = attr_node_value(rt.host.doc, x)
         rt.host.doc.nodes[x.ix].text = move v
         rt.host.doc.nodes[x.ix].host = base.NO_NODE
-        let _ = try list.remove(i)
+        let _ = list.try_remove(i)
         break
     }
     if !list.is_empty() { rt.host.dom.attr_nodes.insert(n.ix, move list) }
@@ -236,6 +236,7 @@ pub fn Element_remove_attribute_node(mut rt: js.Runtime, this: base.NodeId, attr
     attr
 }
 
+@derive(Copy)
 pub struct NamedNodeMap { on: base.NodeId = base.NO_NODE }
 priv fn map_of(rt: js.Runtime, h: Handle) -> base.NodeId { rt.host.slots.named_node_map.at[h.ix].on }
 
@@ -299,6 +300,7 @@ pub fn Document_get_elements_by_class_name(mut rt: js.Runtime, this: base.NodeId
 // insertAdjacent*
 
 /// Where a position word puts something: the parent and the node to go before.
+@derive(Copy)
 priv struct Place { parent: base.NodeId, before: base.NodeId }
 priv fn adjacent(mut rt: js.Runtime, n: base.NodeId, position: str) -> Place fails { js.Throw } {
     let e: view dom.Node = rt.host.doc.nodes[n.ix]
