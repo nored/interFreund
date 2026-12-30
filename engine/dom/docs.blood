@@ -389,19 +389,16 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
     out
 }
 
-/// Remap a link within the parser's temporary suffix. The fragment itself
-/// is discarded, so its children become detached roots for insertion.
+/// Remap a link within the parser's temporary suffix. When the fragment
+/// is discarded, its children become detached roots for insertion.
 priv fn packed_link(link: base.NodeId, first: u64, slots: [base.NodeId]) -> base.NodeId {
     if link.is_none() { return base.NO_NODE }
     let offset = link.ix.to_u64() - first
     if offset == slots.len() { base.NO_NODE } else { slots[offset] }
 }
 
-/// Only for detached trees that the caller has proved unobservable. The
-/// parser appended a temporary root and a fragment around the fresh nodes.
-/// Move each node once, into a spare slot or down over the temporary root.
-pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId,
-    gone: [base.NodeId], mut free: Vec<base.NodeId>) -> Vec<base.NodeId> {
+/// The caller has proved these detached trees unreachable.
+pub fn Document.release_trees(mut d: Document, gone: [base.NodeId], mut free: Vec<base.NodeId>) {
     let old = free.len()
     for root in gone {
         let at = root
@@ -415,12 +412,21 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
         d.nodes[free[i].ix] = Node { kind: .Text }
     }
     // Earlier mutation records refer to the outgoing identities.
-    if !free.is_empty() { d.log_restyle() }
+    if free.len() != old { d.log_restyle() }
+}
+
+/// Move fresh nodes into spare slots before exposing their identities.
+/// Keep the fragment for normal insertion, or return just its children
+/// when the caller can insert them directly.
+pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId,
+    mut free: Vec<base.NodeId>, keep_fragment: bool) -> Vec<base.NodeId> {
     if fragment.is_none() { return [] }
+    if !free.is_empty() { d.log_restyle() }
     let first = start + 1
     let keep = start
     let slots: Vec<base.NodeId> = []
-    for _i in first..fragment.ix.to_u64() {
+    let end = if keep_fragment { fragment.ix.to_u64() + 1 } else { fragment.ix.to_u64() }
+    for _i in first..end {
         if free.is_empty() {
             slots.push(base.NodeId { ix: keep.to_u32() })
             keep += 1
@@ -428,7 +434,7 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
     }
     let added: Vec<base.NodeId> = []
     let child = d.at(fragment).first
-    while child.is_some() {
+    while !keep_fragment && child.is_some() {
         added.push(packed_link(child, first, slots))
         child = d.at(child).next
     }
@@ -451,7 +457,7 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
         reindex_id(mut d, slots[i], id)
     }
     d.nodes.truncate(keep)
-    added
+    if keep_fragment { slots } else { added }
 }
 
 test "ids are found in tree order, only in their own tree" {

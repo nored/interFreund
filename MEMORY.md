@@ -58,6 +58,35 @@ the temporary nodes and reuses private slots for ordinary HTML content.
 Saved elements, static query results and mutation records must continue
 to refer to the outgoing nodes.
 
+## Observed innerHTML replacement
+
+The renderer now checks detached trees during full garbage collection.
+It preserves trees reachable through JavaScript, pending records or browser
+operations. It clears form and image state before reusing a slot. An
+observer that disconnects returns its undelivered records to the arena.
+
+An offline ARM64 macOS test used two containers at 96 by 64 pixels and
+the same 10 ms write interval. A subtree observer kept the latest record.
+The driver requested frames every 100 ms and let the runtime schedule
+collection. Each case delivered all 100,000 changes. The counts below
+stayed constant in all ten samples taken 10,000 writes apart.
+
+| Content | DOM slots | Mutation record slots | Form state slots |
+| --- | ---: | ---: | ---: |
+| Bold counter in a paragraph | 526 | 129 | 0 |
+| Button, input and inert script | 404 | 65 | 359 |
+| Image without a source and a link | 354 | 86 | 0 |
+
+The button case installed a listener, clicked the button and changed the
+input value on every write. The largest resident memory sample across the
+three cases was 31,817,728 bytes. This includes the test process and the
+allocator's retained capacity. The image case did not load network data.
+
+Separate regression tests keep detached nodes, static lists, inline styles
+and mutation records across collections. They check that reattached nodes
+survive and that further writes reuse space after the script releases its
+references.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated
@@ -66,12 +95,13 @@ to refer to the outgoing nodes.
   latest 64 units for matching source, document URL and realm. It skips
   declarations, nested functions, template literals and debugging or
   coverage runs.
-* The general DOM arena still retains detached nodes. The innerHTML
-  optimization excludes active content, controls, shadow trees, multiple
-  documents and pages with mutation observers. It also excludes cases
-  where rendering or script state could still refer to the old nodes.
-  The iframe test checks that 12 replacements reuse pixel storage. It
-  does not measure all retained document or media records.
+* Delayed reuse covers `innerHTML` in a single HTML document after parsing.
+  Separate lifetimes still prevent reuse for shadow and template trees,
+  custom element registries, foreign markup, materialized attribute nodes,
+  canvases, embedded documents, media and stylesheet owners. Other DOM
+  removal paths can still retain detached nodes. The iframe test checks
+  pixel storage across 12 replacements. It does not measure retained
+  document or media records.
 * Sustained operation on a Zero 2 W remains unverified. Board measurements
   need the actual firmware split and kernel command line, memory and CMA
   totals and availability, CPU use, swap activity, restarts and visible

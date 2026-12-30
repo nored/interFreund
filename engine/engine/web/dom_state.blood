@@ -3,8 +3,10 @@
 namespace web
 
 pub struct DomState {
-    /// Detached, unexposed nodes available to the next innerHTML replacement.
+    /// Spare slots and detached roots awaiting a full collection.
     priv markup_slots: Vec<base.NodeId> = []
+    priv reclaimed: Vec<base.NodeId> = []
+    priv retired: Vec<base.NodeId> = []
     /// Dispatcher of translated promises, and the last exception that crossed worlds: dom_world.blood.
     pub crossing: u32 = 0
     pub thrown: Thrown = Thrown {}

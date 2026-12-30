@@ -4,12 +4,16 @@ namespace web
 
 /// Look at the nodes from `first` on, which the parser or a copy just made. Gives the `<svg>` elements inside
 /// others, which hear of their own end, but not in a template or in a document without a window.
-priv fn markup_made(mut h: Host, first: u64) -> Vec<base.NodeId> {
+priv fn markup_made(mut h: Host, first: u64) -> Vec<base.NodeId> { inspect_markup(mut h, first, []) }
+
+priv fn inspect_markup(mut h: Host, first: u64, packed: [base.NodeId]) -> Vec<base.NodeId> {
     let inner: Vec<base.NodeId> = []
     if !h.o.scripts { return inner }
     // Without a script on the page only an attribute can listen.
     let heard = h.view.scripts.realm != NO_SLOT || h.doc.atoms.find("onload").is_some()
-    for i in first..h.doc.nodes.len() {
+    let count = if packed.is_empty() { h.doc.nodes.len() - first } else { packed.len() }
+    for j in 0..count {
+        let i = if packed.is_empty() { first + j } else { packed[j].ix.to_u64() }
         if !(h.doc.nodes[i].kind is .Element) { continue }
         let name = h.doc.nodes[i].name
         if name == base.atom.SLOT { h.view.scripts.slots = true }
@@ -93,8 +97,8 @@ priv fn load_inner_drawings(mut p: Page) -> bool {
 }
 
 /// `innerHTML` and family: inner drawings hear at once, before the markup is put anywhere.
-priv fn fragment_made(mut rt: js.Runtime, first: u64) {
-    let inner = markup_made(mut rt.host, first)
+priv fn fragment_made(mut rt: js.Runtime, first: u64, packed: [base.NodeId]) {
+    let inner = inspect_markup(mut rt.host, first, packed)
     for n in closing_order(rt.host.doc, inner) {
         if !hears_load(rt.host, n) { continue }
         let r = node_target(rt.host.doc, n)

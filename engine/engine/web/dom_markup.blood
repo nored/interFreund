@@ -46,12 +46,17 @@ pub fn copy_room(mut rt: js.Runtime, n: base.NodeId) fails { js.Throw } {
 
 /// "Fragment parsing": `text` as it would be inside `context`, in a fragment of the same document.
 /// With `quiet` its drawings and details tell nobody: it still has to be cleaned.
-priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false) -> base.NodeId fails { js.Throw } {
+priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false, recycle: bool = false) -> base.NodeId fails { js.Throw } {
     let doc = doc_of(rt.host.doc, context)
     let made = rt.host.doc.nodes.len()
     markup_room(mut rt, text)?
     if rt.host.doc.is_html(doc) {
         let f = html.parse_fragment_with(mut rt.host.doc, context, text, html.Options { scripting: markup_scripting(rt), shadow_roots: shadows })
+        let packed: Vec<base.NodeId> = []
+        if recycle && movable_fragment(rt.host.doc, made, f, false) {
+            packed = rt.host.doc.pack_fragment(made, f, mut rt.host.dom.reclaimed, true)
+            f = packed[packed.len() - 1]
+        }
         let registry = if rt.host.doc.is_element(context, base.atom.TEMPLATE) { NO_SLOT } else { registry_of(rt.host, context) }
         if registry != 0 { scope_fragment(mut rt.host, f, registry) }
         // Connected insertions enqueue upgrades after the outgoing children's
@@ -64,7 +69,7 @@ priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadow
             images_made(mut rt, f, owner)
         }
         if !quiet {
-            if rt.host.doc.is_element(context, base.atom.TEMPLATE) || !in_window(rt.host, context) { let _ = markup_made(mut rt.host, made) } else { fragment_made(mut rt, made) }
+            if rt.host.doc.is_element(context, base.atom.TEMPLATE) || !in_window(rt.host, context) { let _ = inspect_markup(mut rt.host, made, packed) } else { fragment_made(mut rt, made, packed) }
         }
         return f
     }
@@ -118,9 +123,23 @@ priv fn content_target(d: dom.Document, n: base.NodeId) -> base.NodeId {
 pub fn set_inner_html(mut rt: js.Runtime, n: base.NodeId, text: str, shadows: bool) fails { js.Throw } {
     let target = content_target(rt.host.doc, n)
     let first = rt.host.doc.nodes.len()
-    let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows)? }
-    if !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
-    replace_all(mut rt, target, f)
+    let track = !shadows && target == n && collectable_document(rt) && rt.host.doc.at(n).owner == dom.PAGE
+    let recycle = track && !rt.host.dom.reclaimed.is_empty()
+    let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows, false, false, recycle)? }
+    if !recycle && rt.host.dom.retired.is_empty() && !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
+    if !track { replace_all(mut rt, target, f); return }
+    // The parser's synthetic HTML root is absent when packing succeeded.
+    let scratch = base.NodeId { ix: first.to_u32() }
+    let has_root = f.is_some() && f.ix > first && rt.host.doc.is_element(scratch, base.atom.HTML) &&
+        rt.host.doc.at(scratch).parent.is_none() && rt.host.doc.at(scratch).first.is_none()
+    let _ = blur_replaced_children(mut rt, target)
+    let gone = remove_children(mut rt, target)
+    finish_replace_all(mut rt, target, f, gone)
+    let before = rt.host.dom.retired.len()
+    if has_root { rt.host.dom.retired.push(scratch) }
+    if f.is_some() { rt.host.dom.retired.push(f) }
+    rt.host.dom.retired.append_move(move gone)
+    if rt.host.dom.retired.len() / 256 > before / 256 || rt.host.doc.nodes.len() / 512 > first / 512 { rt.want_gc() }
 }
 
 /// Restrict reuse to ordinary HTML content with no control state, resource
@@ -142,6 +161,22 @@ priv fn passive_node(d: dom.Document, i: u32) -> bool {
     true
 }
 
+/// Only move a complete parser suffix. A template, shadow tree or separate
+/// form association can refer to nodes outside the ordinary child links.
+priv fn movable_fragment(d: dom.Document, first: u64, f: base.NodeId, passive: bool) -> bool {
+    if f.ix + 1 != d.nodes.len() || f.ix <= first ||
+        !d.is_element(base.NodeId { ix: first.to_u32() }, base.atom.HTML) || !d.nodes[first].attrs.is_empty() { return false }
+    let count = first + 1
+    let at = d.at(f).first
+    while at.is_some() {
+        if at.ix <= first || at.ix >= f.ix || d.at(at).content.is_some() || d.at(at).shadow.is_some() ||
+            d.parser_forms.contains(at.ix) || d.script_node == at || (passive && !passive_node(d, at.ix)) { return false }
+        count += 1
+        at = d.next_in(at, f)
+    }
+    count == f.ix
+}
+
 priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {
     let h: view Host = rt.host
     let d: view dom.Document = h.doc
@@ -149,20 +184,7 @@ priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.No
         !d.is_connected(n) || !passive_node(d, n.ix) && !d.is_element(n, base.atom.BODY) ||
         !h.cssom.anims.is_empty() || !h.cssom.watchers.is_empty() || !h.cssom.scrolls.is_empty() ||
         !d.registries.is_empty() || !d.unstyled.is_empty() || !h.view.csp.is_empty() { return false }
-    // The parser appends a temporary html root, its new nodes, then the
-    // fragment. Reject any other allocation or detached parser residue.
-    if f.is_some() {
-        if f.ix + 1 != d.nodes.len() || f.ix <= first || first < h.bindings.nodes.len() ||
-            !d.is_element(base.NodeId { ix: first.to_u32() }, base.atom.HTML) || !d.nodes[first].attrs.is_empty() { return false }
-        let count = first + 1
-        let at = d.at(f).first
-        while at.is_some() {
-            if at.ix <= first || at.ix >= f.ix || !passive_node(d, at.ix) { return false }
-            count += 1
-            at = d.next_in(at, f)
-        }
-        if count != f.ix { return false }
-    }
+    if f.is_some() && (first < h.bindings.nodes.len() || !movable_fragment(d, first, f, true)) { return false }
     // A wrapper extends the table even after collection. A static NodeList
     // can still expose a descendant without having created its wrapper.
     let at = d.at(n).first
@@ -181,7 +203,8 @@ priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.No
 priv fn reuse_markup(mut rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {
     if !reusable_children(rt, n, first, f) { return false }
     let gone = remove_children(mut rt, n)
-    let added = rt.host.doc.pack_fragment(first, f, gone, mut rt.host.dom.markup_slots)
+    rt.host.doc.release_trees(gone, mut rt.host.dom.markup_slots)
+    let added = rt.host.doc.pack_fragment(first, f, mut rt.host.dom.markup_slots, false)
     if !added.is_empty() { insert_all(mut rt, n, added, base.NO_NODE, false) }
     else if !gone.is_empty() { children_changed(mut rt, n) }
     true

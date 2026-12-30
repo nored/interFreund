@@ -87,7 +87,12 @@ pub fn MutationObserver_disconnect(mut rt: js.Runtime, this: Handle) {
     rt.host.dom.watched.retain { w => w.observer != this }
     for n in gone { unflag(mut rt.host, n) }
     if rt.host.dom.watched.is_empty() { rt.host.view.scripts.watch_parser = false }
-    let _ = std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue)
+    // Queued records have no wrapper yet. Each observer owns its copy,
+    // so disconnect must give the slots back before discarding the queue.
+    for r in std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue) {
+        rt.host.slots.mutation_record.drop_at(r.ix, MutationRecord {})
+    }
+    rt.host.dom.notify.retain { o => o != this }
     if rt.host.slots.mutation_observer.at[this.ix].root is .Some(r) {
         rt.unroot(r)
         rt.host.slots.mutation_observer.at[this.ix].root = .None
@@ -112,6 +117,29 @@ priv fn unflag(mut h: Host, n: base.NodeId) {
 
 pub fn MutationObserver_take_records(mut rt: js.Runtime, this: Handle) -> Vec<Handle> {
     std.mem.take(mut rt.host.slots.mutation_observer.at[this.ix].queue)
+}
+
+/// Registrations are weak references to their targets. Pending records
+/// and transient watches have already kept their trees alive.
+priv fn forget_watches(mut rt: js.Runtime, dead: Set<u32>) {
+    if rt.host.dom.watched.is_empty() { return }
+    let gone: Set<u32> = Set.new()
+    let observers: Set<u32> = Set.new()
+    for w in rt.host.dom.watched {
+        if !dead.contains(rt.host.doc.root_of(w.on).ix) { continue }
+        let _ = gone.insert(w.on.ix)
+        let _ = observers.insert(w.observer.ix)
+    }
+    if gone.is_empty() { return }
+    rt.host.dom.watched.retain { w => !gone.contains(w.on.ix) }
+    for w in rt.host.dom.watched { let _ = observers.remove(w.observer.ix) }
+    if rt.host.dom.watched.is_empty() { rt.host.view.scripts.watch_parser = false }
+    for i in observers.items_view() {
+        if rt.host.slots.mutation_observer.at[i].root is .Some(r) {
+            rt.unroot(r)
+            rt.host.slots.mutation_observer.at[i].root = .None
+        }
+    }
 }
 
 // Recording

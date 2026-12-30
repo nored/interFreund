@@ -73,3 +73,139 @@ test "innerHTML preserves old wrappers, static lists and mutation records" {
         box.firstChild.textContent === 'fourth'
         """)? == "true"
 }
+
+test "observed replacements recycle controls only after delivery" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let writes = 0, delivered = 0, clicks = 0, errors = 0;
+        function click() { ++clicks }
+        const observer = new MutationObserver(records => {
+            for (const record of records) {
+                if (record.target !== box || record.addedNodes[0].textContent !== String(delivered + 1)) ++errors;
+                if (delivered && record.removedNodes[0].textContent !== String(delivered)) ++errors;
+                ++delivered;
+            }
+        });
+        observer.observe(box, {childList:true, subtree:true});
+        const timer = setInterval(() => {
+            box.innerHTML = '<button id="b">' + (++writes) + '</button><input value="clean"><script>++errors</script>';
+            const b = document.getElementById('b'), field = b.nextSibling;
+            if (field.value !== 'clean' || b.tag || b !== box.firstChild) ++errors;
+            field.value = 'changed';
+            b.tag = true;
+            b.click();
+            b.addEventListener('click', click);
+            b.click();
+        }, 10);
+        """)?
+    for _i in 0..200 {
+        assert p.step_time(100_000_000)
+        let _ = p.next_frame(mut frames)?
+    }
+    assert p.evaluate("clearInterval(timer); writes === 2000 && delivered === writes && clicks === writes && !errors")? == "true"
+    assert p.host.doc.nodes.len() < 1500
+    assert p.host.html_api.data.len() < 400
+}
+
+test "saved DOM references survive collection and release their trees" {
+    let p = frame_page("<body><div></div><aside></aside></body>")
+    defer p.close()
+    p.wait(.Load, 5000)?
+    let _ = p.evaluate("""
+        const box = document.querySelector('div'), aside = document.querySelector('aside');
+        const obs = new MutationObserver(() => {});
+        obs.observe(box, {childList:true});
+        let held = [], lists = [], records = [], styles = [];
+        function fill(save) {
+            for (let i = 0; i < 80; ++i) {
+                box.innerHTML = '<p><b style="color:red">' + i + '</b></p>';
+                const record = obs.takeRecords()[0];
+                if (!save) continue;
+                if (i%4 === 0) held.push(box.firstChild.firstChild);
+                if (i%4 === 1) lists.push(box.querySelectorAll('b'));
+                if (i%4 === 2) records.push(record);
+                if (i%4 === 3) styles.push(box.firstChild.firstChild.style);
+            }
+        }
+        fill(true);
+        aside.appendChild(held[0].parentNode);
+        """)?
+    p.collect_garbage(p.top)
+    let _ = p.evaluate("fill(false)")?
+    p.collect_garbage(p.top)
+    assert p.evaluate("""
+        held.every((n,i) => n.textContent === String(i*4) && n.parentNode.firstChild === n) &&
+        lists.every((l,i) => l[0].textContent === String(i*4+1)) &&
+        records.every((r,i) => r.addedNodes[0].textContent === String(i*4+2) && r.removedNodes[0].textContent === String(i*4+1)) &&
+        styles.every(s => s.color === 'red') && aside.textContent === '0'
+        """)? == "true"
+    let _ = p.evaluate("held = lists = records = styles = null")?
+    p.collect_garbage(p.top)
+    let before = p.host.doc.nodes.len()
+    for _i in 0..8 {
+        let _ = p.evaluate("fill(false)")?
+        p.collect_garbage(p.top)
+    }
+    assert p.host.doc.nodes.len() <= before + 4
+    assert p.evaluate("aside.textContent === '0' && box.textContent === '79'")? == "true"
+}
+
+test "disconnect releases undelivered records and queued siblings keep their identity" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    p.wait(.Load, 5000)?
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let delivered = 0;
+        const obs = new MutationObserver(rs => { delivered += rs.length; });
+        for (let i = 0; i < 600; ++i) {
+            obs.observe(box, {childList:true});
+            box.innerHTML = '<i>old</i><b>middle</b><i>next</i>';
+            obs.disconnect();
+        }
+        """)?
+    let realm = p.host.view.scripts.realm
+    assert p.runtimes[realm].host.slots.mutation_record.at.len() == 1
+    let _ = p.evaluate("""
+        obs.observe(box, {childList:true});
+        box.firstChild.nextSibling.remove();
+        const saved = obs.takeRecords()[0];
+        box.innerHTML = '<span>replacement</span>';
+        """)?
+    p.collect_garbage(p.top)
+    assert p.evaluate("""
+        obs.disconnect();
+        for (let i = 0; i < 100; ++i) box.innerHTML = '<em>other</em>';
+        delivered === 1 && saved.previousSibling.textContent === 'old' &&
+        saved.nextSibling.textContent === 'next' && saved.removedNodes[0].textContent === 'middle'
+        """)? == "true"
+}
+
+test "direct observation keeps pending records but releases obsolete targets" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    p.wait(.Load, 5000)?
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let seen = '';
+        const obs = new MutationObserver(rs => {
+            for (const r of rs) seen += r.target.textContent;
+        });
+        function replace() {
+            box.innerHTML = '<button>new</button>';
+            obs.observe(box.firstChild, {attributes:true});
+        }
+        box.innerHTML = '<button>original</button>';
+        obs.observe(box.firstChild, {attributes:true});
+        box.firstChild.title = 'queued';
+        for (let i = 0; i < 1000; ++i) replace();
+        """)?
+    p.collect_garbage(p.top)
+    let _ = p.evaluate("for (let i = 0; i < 1000; ++i) replace(); box.firstChild.title = 'ready'")?
+    assert p.evaluate("seen === 'originalnew'")? == "true"
+    assert p.host.doc.nodes.len() < 1400
+}

@@ -422,7 +422,7 @@ priv fn is_marked(rt: Runtime, v: Value) -> bool { v.bits < OBJECT_BITS || rt.he
 /// `WeakRef` targets kept until the end of the task: there is none.
 pub fn Runtime.kept_clear(mut rt: Runtime) { if rt.frames.is_empty() { rt.kept.clear() } }
 
-priv fn mark_ephemerons(mut rt: Runtime) {
+priv fn mark_ephemerons(mut rt: Runtime, partial: bool) {
     let again = true
     while again {
         again = false
@@ -456,7 +456,7 @@ priv fn mark_ephemerons(mut rt: Runtime) {
             again = true
         }
     }
-    web.drop_wrappers(mut rt)
+    web.drop_wrappers(mut rt, partial)
     for k in 0..rt.weak.len() {
         let o = rt.weak[k]
         let t = rt.val(o + 2)
@@ -662,7 +662,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     mark_roots(mut rt)
     drain_marks(mut rt)
     if partial { mark_older(mut rt) }
-    mark_ephemerons(mut rt)
+    mark_ephemerons(mut rt, partial)
     // Forget atoms nobody uses. Symbols of `Symbol.for` are in `roots`.
     for i in 0..rt.atoms.len() {
         let c = rt.atoms[i]
