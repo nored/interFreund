@@ -9,6 +9,8 @@ pub struct Cssom {
     /// The last `css.Sheet.edition` given out.
     pub editions: u64 = 0
     pub rules: Vec<RuleNode> = []
+    priv free_sheets: Vec<u32> = []
+    priv free_rules: Vec<u32> = []
     /// Document and `View.sheets` index to `sheets`.
     pub by_slot: Map<(u32, u32), u32>
     /// `adoptedStyleSheets` of a document or shadow root.

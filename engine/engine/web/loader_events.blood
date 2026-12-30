@@ -243,7 +243,7 @@ priv fn sniffed(mut h: Host) {
 /// The slots that one request was for.
 priv fn sheet_and_twins(h: Host, ix: u32) -> Vec<u32> {
     let all = [ix]
-    for i in 0..h.view.sheets.len() { if h.view.sheets[i].twin == ix { all.push(i.to_u32()) } }
+    for i in 0..h.view.sheets.len() { if h.view.sheets[i].state is .Loading && h.view.sheets[i].twin == ix { all.push(i.to_u32()) } }
     all
 }
 

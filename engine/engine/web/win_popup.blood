@@ -504,7 +504,11 @@ priv fn hollow(mut p: Page, d: u32) {
         if p.host.parked[d].view.frame_pictures.lookup(node) is .Some(ix) { p.host.pictures.release_surface(ix) }
     }
     for i in 0u32..p.host.html_api.media.len().to_u32() {
-        if p.host.html_api.media[i].document == d { clear_media(mut p.host, i) }
+        if p.host.html_api.media[i].document == d {
+            let key = (d.to_u64() << 32) | p.host.html_api.media[i].node.ix.to_u64()
+            let _ = p.host.html_api.media_ix.remove(key)
+            retire_media(mut p.host, i)
+        }
     }
     p.host.view_at(d) { v => {
         v.gone = true

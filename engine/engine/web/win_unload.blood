@@ -77,10 +77,37 @@ priv fn tell_leaving(mut p: Page) {
             farewell(mut p, l.0)
             // What's in the frames of a document that went, went too.
             for d in family(p.host, l.0) { if d != l.0 { end_document(mut p.host, d) } }
+            if !l.1 { release_inline_frame(mut p, l.0) }
         }
     }
     p.host.leaving.clear()
     p.host.telling = false
+}
+
+/// An inline child removed from its parent has no further history if it
+/// never navigated. Reuse its number only when no heap or window proxy
+/// could have retained it. Navigation of an existing frame is separate.
+priv fn release_inline_frame(mut p: Page, doc: u32) {
+    if doc == p.host.at || doc == p.top || doc >= p.host.parked.len() { return }
+    let v: view View = p.host.parked[doc].view
+    if !v.retired || v.gone || v.parent == NO_SLOT || v.context != doc || !v.frames.is_empty() ||
+        v.scripts.realm != NO_SLOT || v.pending != 0 || p.host.tools.on ||
+        !(p.host.parked[doc].doc.url is "about:blank" | "about:srcdoc") { return }
+    for r in p.host.html_api.bridge.refs { if r.doc == doc { return } }
+    for d in 1..p.host.documents() {
+        if frame_view(p.host, d).parent == doc || frame_view(p.host, d).creator == doc { return }
+    }
+    let journal = take_journal(mut p.host, doc)
+    if journal.steps.any({ s => s.context == doc || s.doc == doc }) {
+        put_journal(mut p.host, doc, move journal)
+        return
+    }
+    journal.first.retain { s => s.context != doc }
+    put_journal(mut p.host, doc, move journal)
+    let _ = p.host.window_names.remove(doc)
+    hollow(mut p, doc)
+    p.host.parked[doc].view.owner = base.NO_NODE
+    p.host.parked[doc].view.context = NO_SLOT
 }
 
 priv fn end_document(mut h: Host, doc: u32) {

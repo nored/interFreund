@@ -18,6 +18,13 @@ priv fn clear_media(mut h: Host, i: u32) {
     h.html_api.media[i].frame = std.u64.MAX
 }
 
+/// A late completion must not install the previous clip on another element.
+priv fn retire_media(mut h: Host, i: u32) {
+    clear_media(mut h, i)
+    let generation = h.html_api.media[i].generation + 1
+    h.html_api.media[i] = HtmlMedia { document: NO_SLOT, generation }
+}
+
 priv fn settle_media(mut rt: js.Runtime) {
     for i in 0..rt.host.html_api.media.len() {
         if rt.host.html_api.media[i].document != rt.host.at { continue }

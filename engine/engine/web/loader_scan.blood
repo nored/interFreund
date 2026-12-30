@@ -375,6 +375,19 @@ priv fn import_ended(mut h: Host, ix: u32) {
     if h.o.scripts && !h.view.sheets[root].dead { h.view.scripts.resources.push((h.view.sheets[root].owner, !h.view.sheets[root].broken)) }
 }
 
+/// A released slot has no owner. Cascade order follows document order.
+priv fn install_sheet(mut h: Host, move slot: SheetSlot) -> u32 {
+    for i in 0u32..h.view.sheets.len().to_u32() {
+        if h.view.sheets[i].dead && h.view.sheets[i].owner == dom.PAGE {
+            h.view.sheets[i] = move slot
+            return i
+        }
+    }
+    let ix = h.view.sheets.len().to_u32()
+    h.view.sheets.push(move slot)
+    ix
+}
+
 priv fn add_style(mut h: Host, n: base.NodeId, xml: bool) {
     if has_sheet(h.view, n) { return }
     let t: view str = attr_or_empty(h.doc, n, base.atom.TYPE)
@@ -382,12 +395,11 @@ priv fn add_style(mut h: Host, n: base.NodeId, xml: bool) {
     let text = h.doc.text_content(n)
     if !csp_inline(mut h, "style-src-elem", n, text) { return }
     let slot = new_slot(n, "", attr_or_empty(h.doc, n, base.atom.MEDIA), 0)
-    let ix = h.view.sheets.len().to_u32()
     slot.text = text.clone()
     // sync_owners compares against DOM raw text, not the decoded CSS source.
     if xml { text = style_chars(text) }
     slot.disabled = !title_applies(mut h, n, false)
-    h.view.sheets.push(move slot)
+    let ix = install_sheet(mut h, move slot)
     let from: str = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     sheet_text(mut h, ix, text, from)
     if imports_open(h, ix) { h.view.sheets[ix].waits = true } else if h.o.scripts { h.view.scripts.resources.push((n, true)) }
@@ -458,10 +470,9 @@ priv fn sheet_manner(h: Host, s: SheetSlot) -> str {
 
 /// Ask for a sheet's bytes and keep its place in the list. Returns its slot.
 priv fn start_sheet(mut h: Host, move slot: SheetSlot) -> u32 {
-    let ix = h.view.sheets.len().to_u32()
     let url = slot.url.clone()
     let twin = loading_twin(h, slot)
-    h.view.sheets.push(move slot)
+    let ix = install_sheet(mut h, move slot)
     h.view.pending += 1
     if twin != NO_SLOT { h.view.sheets[ix].twin = twin; return ix }
     let referrer = h.doc.url.clone()
@@ -559,6 +570,18 @@ priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.
     v.free_popups = if boxed { (!parent.boxed || parent.free_popups) && has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups }
 }
 
+/// Only release_inline_frame clears both the context and the owner.
+/// A child must still follow its parent in document order.
+priv fn allocate_frame_document(mut h: Host, move v: View) -> u32 {
+    for i in h.at + 1..h.documents() {
+        let old: view View = h.parked[i].view
+        if old.parent != h.at || !old.gone || old.context != NO_SLOT || old.owner.is_some() { continue }
+        h.parked[i] = Parked { doc: dom.Document.new(), view: move v }
+        return i
+    }
+    h.add_document(move v)
+}
+
 priv fn add_frame(mut h: Host, n: base.NodeId) {
     if !h.o.visuals && !h.o.scripts { return }
     if h.view.frames.contains(n.ix) || h.view.depth >= MAX_FRAME_DEPTH || h.crowded() { return }
@@ -614,7 +637,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     if text is .Some(_) || url.starts_with("data:") || url.starts_with("blob:") { v.csp = h.view.csp.clone() }
     let referrer = h.doc.url.clone()
     let fallback = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
-    let ix = h.add_document(move v)
+    let ix = allocate_frame_document(mut h, move v)
     h.parked[ix].view.context = ix
     if h.doc.attr(n, base.atom.NAME) is .Some(t) { h.window_names.insert(ix, base.own(t)) }
     // Resolve the navigation in the initiating parent. A sandboxed child

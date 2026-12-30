@@ -1,0 +1,204 @@
+namespace renderer
+
+test "replaced custom elements release shadow trees after reactions and saved references" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let connected = 0, removed = 0, saved;
+        customElements.define('x-example', class extends HTMLElement {
+            connectedCallback() {
+                const root = this.attachShadow({mode:'closed',slotAssignment:'manual'});
+                root.innerHTML = '<slot></slot><b>' + (++connected) + '</b>';
+                root.firstChild.assign(this.firstChild);
+                if (connected === 1) saved = root.lastChild;
+            }
+            disconnectedCallback() { ++removed; }
+        });
+        function batch() {
+            for (let i=0; i<20; ++i) box.innerHTML = '<x-example>child</x-example>';
+        }
+        """)?
+    for _i in 0..15 {
+        let _ = p.evaluate("batch()")?
+        let _ = p.next_frame(mut frames)?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("""
+        connected === 300 && removed === 299 && saved.textContent === '1' &&
+        saved.getRootNode().host.textContent === 'child' && !saved.getRootNode().host.isConnected
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 500
+    let _ = p.evaluate("saved = null")?
+    p.collect_garbage(p.top)
+    assert p.host.doc.shadows == 1
+}
+
+test "saved attributes preserve their template contents during replacement" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let held, writes = 0, errors = 0;
+        function replace() {
+            box.innerHTML = '<template><b title="' + (++writes) + '">label</b></template>';
+            const attr = box.firstChild.content.firstChild.getAttributeNode('title');
+            if (attr.value !== String(writes)) ++errors;
+            if (!held) held = attr;
+        }
+        """)?
+    for _i in 0..40 {
+        let _ = p.evaluate("replace()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && held.value === '1' && held.ownerElement.textContent === 'label'")? == "true"
+    assert p.host.doc.nodes.len() < 40
+}
+
+test "saved canvas contexts survive replacement and fresh canvases start clear" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let saved, errors = 0;
+        function draw() {
+            box.innerHTML = '<canvas width=32 height=24></canvas>';
+            const ctx = box.firstChild.getContext('2d');
+            if (ctx.getImageData(0,0,1,1).data[3] !== 0) ++errors;
+            ctx.fillStyle = saved ? 'blue' : 'red';
+            ctx.fillRect(0,0,32,24);
+            if (!saved) saved = ctx;
+        }
+        """)?
+    for _i in 0..40 {
+        let _ = p.evaluate("draw()")?
+        let _ = p.next_frame(mut frames)?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("""
+        errors === 0 && !saved.canvas.isConnected && saved.canvas.getContext('2d') === saved &&
+        saved.getImageData(0,0,1,1).data[0] === 255 &&
+        box.firstChild.getContext('2d').getImageData(0,0,1,1).data[2] === 255
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 30
+    assert p.host.pictures.items.len() <= 3
+    let _ = p.evaluate("saved = null; box.innerHTML = ''")?
+    p.collect_garbage(p.top)
+    assert p.host.pictures.items.is_empty()
+}
+
+test "transferred canvases release their placeholders after the last reference" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let held;
+        function transfer() {
+            box.innerHTML = '<canvas width=9 height=12></canvas>';
+            const src = box.firstChild.transferControlToOffscreen();
+            const dst = structuredClone(src, {transfer:[src]});
+            if (!held) held = dst.getContext('2d');
+        }
+        """)?
+    for _i in 0..20 {
+        let _ = p.evaluate("transfer()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("held.canvas.width === 9 && held.canvas.height === 12")? == "true"
+    assert p.host.doc.nodes.len() < 30
+    let _ = p.evaluate("held = null; box.innerHTML = ''")?
+    p.collect_garbage(p.top)
+    assert p.evaluate("box.innerHTML = '<canvas></canvas>'; !!box.firstChild.getContext('2d')")? == "true"
+}
+
+test "removed media return their slots without carrying state to replacements" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let saved, list, errors = 0;
+        function batch() {
+            for (let i=0;i<20;++i) {
+                box.innerHTML = '<video autoplay><track></video><audio></audio>';
+                const v = box.firstChild, a = box.lastChild;
+                if (v.volume !== 1 || a.volume !== 1 || a.muted) ++errors;
+                v.volume = 0.25;
+                a.volume = 0.75;
+                a.muted = true;
+                if (!saved) { saved = v; list = a.textTracks; }
+                void v.firstChild.track;
+            }
+        }
+        """)?
+    for _i in 0..12 {
+        let _ = p.evaluate("batch()")?
+        let _ = p.next_frame(mut frames)?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && saved.volume === 0.25 && !saved.isConnected && list.length === 0")? == "true"
+    assert p.host.html_api.media.len() < 100
+    assert p.host.doc.nodes.len() < 300
+    let _ = p.evaluate("saved = list = null; box.innerHTML = ''")?
+    p.collect_garbage(p.top)
+    assert p.host.html_api.media_ix.is_empty()
+}
+
+test "a saved style rule keeps its declarations while new rules paint" {
+    let p = frame_page("<body style='margin:0'><div></div><main></main></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let old, errors = 0, loaded = 0;
+        function paint(color) {
+            box.innerHTML = '<style>main {height:30px;background-color:' + color + '}</style>';
+            box.firstChild.onload = () => ++loaded;
+            const rule = box.firstChild.sheet.cssRules[0];
+            if (rule.selectorText !== 'main') ++errors;
+            if (!old) old = rule;
+        }
+        """)?
+    for i in 0..32 {
+        let _ = p.evaluate(if i%2 == 0 { "paint('red')" } else { "paint('blue')" })?
+        // The outstanding load event still owns the style element.
+        assert p.catch_up()
+        let .Some(bitmap) = p.next_frame(mut frames)? else { assert false; return }
+        assert bitmap.px[if i%2 == 0 { 0u64 } else { 2u64 }] == 255
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("loaded === 32 && errors === 0 && old.style.backgroundColor === 'red' && old.parentStyleSheet.ownerNode === null")? == "true"
+    assert p.host.doc.nodes.len() < 40
+    assert p.host.view.sheets.len() < 8
+    assert p.host.cssom.rules.len() < 8
+    assert p.host.cssom.sheets.len() < 8
+}
+
+test "replacing inline frames reuses documents after unload" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("const box = document.querySelector('div')")?
+    for i in 0..40 {
+        let _ = p.evaluate("box.innerHTML = '<iframe srcdoc=\"<body>$i</body>\"></iframe>'")?
+        p.wait(.Load, 2000)?
+        if i == 0 { let _ = p.evaluate("const firstDoc = box.firstChild.contentDocument")? }
+        let _ = p.next_frame(mut frames)?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("firstDoc.body.textContent === '0' && box.firstChild.contentDocument.body.textContent === '39'")? == "true"
+    assert p.host.doc.nodes.len() < 40
+    assert p.host.documents() < 8
+    assert p.host.pictures.items.len() < 4
+}

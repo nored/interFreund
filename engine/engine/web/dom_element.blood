@@ -127,7 +127,8 @@ priv fn attr_node(mut rt: js.Runtime, n: base.NodeId, i: u64) -> base.NodeId {
         }
     }
     let owner = rt.host.doc.nodes[n.ix].owner
-    let made = rt.host.doc.create_attr(name, dom.Namespace { ns, uri }, prefix, owner)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let made = rt.host.doc.create_attr(name, dom.Namespace { ns, uri }, prefix, owner, spare)
     rt.host.doc.nodes[made.ix].host = n
     link_attr_node(mut rt, n, made)
     made

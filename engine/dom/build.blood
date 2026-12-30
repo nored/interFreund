@@ -58,8 +58,10 @@ pub fn Document.create_cdata(mut d: Document, text: str) -> base.NodeId {
 
 /// Give `host` a shadow root with these `F_SHADOW_*` flags. The caller has checked that it may
 /// have one and has none.
-pub fn Document.create_shadow(mut d: Document, host: base.NodeId, flags: u32) -> base.NodeId {
-    let s = add(mut d, Node { kind: .Fragment, host, flags: flags | F_SHADOW_ROOT })
+pub fn Document.create_shadow(mut d: Document, host: base.NodeId, flags: u32, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    let node = Node { kind: .Fragment, host, flags: flags | F_SHADOW_ROOT }
+    let s = spare
+    if s.is_some() { d.nodes[s.ix] = move node } else { s = add(mut d, move node) }
     d.nodes[host.ix].shadow = s
     d.shadows += 1
     d.note_state(host)

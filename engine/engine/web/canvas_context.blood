@@ -1,5 +1,5 @@
-/// DOM canvas wrappers live for the document's lifetime. Offscreen surfaces instead
-/// live on their collectible context, which keeps its owner (and vice versa).
+/// Each canvas and its context keep each other alive. The presentation
+/// index borrows their handles until the collector drops the wrapper.
 namespace web
 
 pub struct CanvasBook {
@@ -228,7 +228,10 @@ pub fn HTMLCanvasElement_get_context(mut rt: js.Runtime, this: base.NodeId, name
         let id = add_canvas_rendering_context2_d(mut rt, CanvasRenderingContext2D { node:this,ctx:move ctx })
         wrap_canvas_rendering_context2_d(mut rt,id)
     }
-    let _ = rt.root(obj)
+    // The canvas and its context keep each other alive. A permanent
+    // runtime root would retain the pixel buffer after both disappear.
+    let canvas = wrap_node(mut rt, this)
+    web.bind.put_memo(mut rt, canvas, 0x0300_0000, obj)
     let r = unwrap(rt,obj)
     rt.host.canvases.nodes.insert(key,r)
     rt.host.view.layout_dirty = true
@@ -407,6 +410,13 @@ priv fn cv_prepare(mut p: Page) {
     }
 }
 
+priv fn release_canvas(mut h: Host, n: base.NodeId) {
+    let k = cv_key(h, n)
+    let _ = h.canvases.nodes.remove(k)
+    let _ = h.canvases.placeholders.remove(k)
+    if h.canvases.pictures.remove(k) is .Some(ix) { h.pictures.release_surface(ix) }
+}
+
 priv fn discard_canvases(mut h: Host, doc: u32) {
     for k in h.canvases.nodes.keys() {
         if k >> 32 != doc { continue }
@@ -433,7 +443,8 @@ pub fn HTMLCanvasElement_transfer_control_to_offscreen(mut rt: js.Runtime, this:
     let h = HTMLCanvasElement_height(rt.host.doc,this).to_u64()
     let id = add_offscreen_canvas(mut rt,OffscreenCanvas { w,h,placeholder:.Some(key) })
     let wrapper = wrap_offscreen_canvas(mut rt,id)
-    let _ = rt.root(wrapper)
+    let canvas = wrap_node(mut rt, this)
+    web.bind.put_memo(mut rt, canvas, 0x0300_0000, wrapper)
     rt.host.canvases.placeholders.insert(key,id)
     id
 }

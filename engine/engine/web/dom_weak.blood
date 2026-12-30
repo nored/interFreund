@@ -72,13 +72,36 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     }
     for x in h.view.undecided { a.pin(d, x.0) }
     for s in h.view.scripts.items { a.pin(d, s.node) }
-    h.html_api.media_ix.for_each { key, _ => if (key >> 32).to_u32() == h.at { a.pin(d, base.NodeId { ix: key.to_u32() }) } }
+    for m in h.html_api.media {
+        if m.document != h.at { continue }
+        if m.playing && m.network == 1 || m.network == 2 || m.waiting.is_some() {
+            a.pin(d, m.node)
+            a.pin(d, m.candidate)
+            for c in m.candidates { a.pin(d, c.0) }
+        }
+    }
+    for e in h.view.scripts.media_events {
+        a.pin(d, e.2)
+        if e.0 < h.html_api.media.len() { a.pin(d, h.html_api.media[e.0].node) }
+    }
+    for n in h.dom.signals { a.pin(d, n) }
+    for ix in h.view.frames.keys_view() { a.pin(d, base.NodeId { ix }) }
+    for x in h.leaving {
+        let v: view View = frame_view(h, x.0)
+        if v.parent == h.at { a.pin(d, v.owner) }
+    }
+    for sheet in h.view.sheets {
+        if !sheet.dead || sheet.state is .Loading || sheet.waits { a.pin(d, sheet.owner) }
+    }
     for w in h.html_api.decodes { if w.doc == h.at { a.pin(d, w.owner) } }
     // So do reactions and records on their way.
     for n in h.dom.custom.queue { a.pin(d, n) }
     for n in h.dom.custom.pending_nodes() { a.pin(d, n) }
     h.dom.attr_nodes.for_each { owner, list => { for x in list { let _ = a.roots.insert(x.ix) }; let _ = owner } }
-    if !h.dom.retired.is_empty() { pin_operations(mut a, h) }
+    if !h.dom.retired.is_empty() {
+        pin_operations(mut a, h)
+        pin_styles(mut a, rt)
+    }
     let s: view Slots = h.slots
     for o in s.mutation_observer.at {
         for q in o.queue {
@@ -97,6 +120,9 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     pin_arena(mut a, rt, s.tree_walker) { a, d, x => { a.pin(d, x.root); a.pin(d, x.at) } }
     pin_arena(mut a, rt, s.x_path_result) { a, d, x => { for n in x.nodes { a.pin(d, n) } } }
     pin_arena(mut a, rt, s.canvas_rendering_context2_d) { a, d, x => a.pin(d, x.node) }
+    pin_arena(mut a, rt, s.offscreen_canvas) { a, d, x => {
+        if x.placeholder is .Some(k) { a.pin(d, base.NodeId { ix: k.to_u32() }) }
+    } }
     pin_arena(mut a, rt, s.caret_position) { a, d, x => a.pin(d, x.node) }
     pin_arena(mut a, rt, s.dom_implementation) { a, d, x => a.pin(d, x.of) }
     pin_arena(mut a, rt, s.dom_string_map) { a, d, x => a.pin(d, x.owner) }
@@ -143,7 +169,12 @@ pub fn mark_trees(mut rt: js.Runtime) -> bool {
 pub fn drop_wrappers(mut rt: js.Runtime, partial: bool) {
     for i in 0..rt.host.bindings.nodes.len() {
         let o = rt.host.bindings.nodes[i]
-        if o != NO_OBJ && !rt.reached(o) { rt.host.bindings.nodes[i] = NO_OBJ }
+        if o != NO_OBJ && !rt.reached(o) {
+            rt.host.bindings.nodes[i] = NO_OBJ
+            if i < rt.host.doc.nodes.len() && rt.host.doc.nodes[i].name == base.atom.CANVAS {
+                release_canvas(mut rt.host, base.NodeId { ix: i.to_u32() })
+            }
+        }
     }
     for w in 0..rt.host.bindings.parked.len() {
         for i in 0..rt.host.bindings.parked[w].nodes.len() {
@@ -164,9 +195,8 @@ priv fn table(rt: js.Runtime, w: u64) -> view Vec<u32> {
 /// on the native stack that still hold node numbers.
 priv fn collectable_document(rt: js.Runtime) -> bool {
     let h: view Host = rt.host
-    !rt.worlds && h.documents() == 1 && !h.observe && !h.view.debug_evals &&
-        h.doc.is_html(dom.PAGE) && !h.doc.watch_places && h.view.parser.is_empty() &&
-        h.doc.shadows == 0 && !h.dom.custom.active() && h.doc.registries.is_empty()
+    !rt.worlds && !h.observe && !h.view.debug_evals && !h.view.retired &&
+        h.doc.is_html(dom.PAGE) && !h.doc.watch_places && h.view.parser.is_empty()
 }
 
 /// References held outside the binding arenas. These also keep a node's
@@ -174,6 +204,11 @@ priv fn collectable_document(rt: js.Runtime) -> bool {
 priv fn pin_operations(mut a: Alive, h: Host) {
     let d: view dom.Document = h.doc
     let s: view InputState = h.events.input
+    // An assignment within the same shadow host does not keep it alive.
+    h.dom.manual_slot.for_each { key, slot => {
+        let n = base.NodeId { ix: key }
+        if a.root(d, n) != a.root(d, slot) { a.pin(d, n); a.pin(d, slot) }
+    } }
     for w in h.dom.watched {
         if w.source.is_some() { a.pin(d, w.on); a.pin(d, w.source) }
     }
@@ -195,7 +230,7 @@ priv fn pin_operations(mut a: Alive, h: Host) {
     for x in h.cssom.smooth { for leg in x.legs { if leg.box is .Box(n) { a.pin(d, n) } } }
     for x in h.cssom.scrolled { a.pin(d, x.1) }
     h.cssom.holds.for_each { key, x => { a.pin(d, base.NodeId { ix: key.1 }); a.pin(d, x.x); a.pin(d, x.y) } }
-    h.html_api.focused.for_each { _, n => a.pin(d, n) }
+    if h.html_api.focused.lookup(h.at) is .Some(n) { a.pin(d, n) }
     h.html_api.past_names.for_each { key, n => { a.pin(d, base.NodeId { ix: key.0.to_u32() }); a.pin(d, n) } }
     h.html_api.refs.for_each { key, nodes => {
         a.pin(d, base.NodeId { ix: (key >> 32).to_u32() })
@@ -212,21 +247,31 @@ priv fn pin_operations(mut a: Alive, h: Host) {
     d.selected_sources.for_each { _, n => a.pin(d, n) }
 }
 
-/// Stateful elements with their own backing stores need their own lifetime
-/// rules. Do not separate a subtree from one of those owners.
-priv fn can_release(h: Host, root: base.NodeId) -> bool {
+/// Collect ordinary subtrees linked by host pointers as a single unit.
+/// A reference into a closed shadow tree keeps the host alive too.
+priv fn can_release(h: Host, root: base.NodeId, mut parts: Vec<base.NodeId>) -> bool {
     let d: view dom.Document = h.doc
-    let n = root
-    while n.is_some() {
-        let x: view dom.Node = d.at(n)
-        if x.owner != dom.PAGE || x.host.is_some() || x.content.is_some() || x.shadow.is_some() ||
-            x.flags & (dom.F_TOP | dom.F_FOCUS | dom.F_ACTIVE | dom.F_HOVER) != 0 ||
-            h.dom.attr_nodes.contains(n.ix) || d.is_names.contains(n.ix) || d.selected_sources.contains(n.ix) { return false }
-        if x.kind is .Element {
-            if !(x.ns is .Html) || d.atoms.text(x.name) is "canvas" | "iframe" | "frame" | "object" | "embed" |
-                "video" | "audio" | "track" | "style" | "link" | "base" | "slot" { return false }
-        } else if !(x.kind is .Text | .Comment | .Fragment) { return false }
-        n = d.next_in(n, root)
+    let i = parts.len()
+    parts.push(root)
+    while i < parts.len() {
+        let top = parts[i]
+        i += 1
+        let n = top
+        while n.is_some() {
+            let x: view dom.Node = d.at(n)
+            if x.owner != dom.PAGE && !d.is_template_owner(x.owner) ||
+                x.flags & (dom.F_TOP | dom.F_FOCUS | dom.F_ACTIVE | dom.F_HOVER) != 0 ||
+                d.selected_sources.contains(n.ix) { return false }
+            if x.kind is .Element {
+                if !(x.ns is .Html) || x.name == base.atom.BASE { return false }
+                if x.shadow.is_some() { parts.push(x.shadow) }
+                if x.content.is_some() { parts.push(x.content) }
+                if h.dom.attr_nodes.get_view(n.ix) is .Some(attrs) {
+                    for j in 0..attrs.len() { parts.push(attrs[j]) }
+                }
+            } else if !(x.kind is .Text | .Comment | .Fragment | .Attribute) { return false }
+            n = d.next_in(n, top)
+        }
     }
     true
 }
@@ -235,6 +280,24 @@ priv fn clear_markup_state(mut rt: js.Runtime, root: base.NodeId) {
     let n = root
     while n.is_some() {
         let key = html_key(rt.host, n)
+        if rt.host.doc.at(n).flags & dom.F_SHADOW_ROOT != 0 { rt.host.doc.shadows -= 1 }
+        let _ = rt.host.dom.attr_nodes.remove(n.ix)
+        let _ = rt.host.dom.slot_counts.remove(n.ix)
+        let _ = rt.host.dom.manual.remove(n.ix)
+        let _ = rt.host.dom.manual_slot.remove(n.ix)
+        let _ = rt.host.dom.custom.of_node.remove(n.ix)
+        let _ = rt.host.dom.has_internals.remove(n.ix)
+        let _ = rt.host.doc.registries.remove(n.ix)
+        let _ = rt.host.doc.is_names.remove(n.ix)
+        let _ = rt.host.html_api.inner_aria.remove(n.ix)
+        let _ = rt.host.view.awake.remove(n.ix)
+        let _ = rt.host.view.enabled_links.remove(n.ix)
+        let _ = rt.host.view.scripts.template_details.remove(n.ix)
+        if rt.host.cssom.adopted.remove((rt.host.at, n.ix)) is .Some(entry) { rt.unroot(entry.root) }
+        if rt.host.html_api.media_ix.remove(key) is .Some(i) {
+            if rt.host.html_api.media[i].source is .Some(r) { rt.unroot(r) }
+            retire_media(mut rt.host, i)
+        }
         // A field index stays with its arena slot. No value or JS root
         // from the old control may survive into its replacement.
         if rt.host.html_api.fields.lookup(key) is .Some(i) {
@@ -264,12 +327,20 @@ priv fn reclaim_markup(mut rt: js.Runtime) {
         if n.ix >= rt.host.doc.nodes.len() || !seen.insert(n.ix) { continue }
         // A saved node can have been inserted elsewhere since removal.
         if rt.host.doc.at(n).parent.is_some() || rt.host.doc.at(n).host.is_some() { continue }
-        if a.roots.contains(n.ix) || !can_release(rt.host, n) { rt.host.dom.retired.push(n) }
-        else { dead.push(n) }
+        let start = dead.len()
+        if a.roots.contains(n.ix) || !can_release(rt.host, n, mut dead) {
+            dead.truncate(start)
+            rt.host.dom.retired.push(n)
+        }
     }
     if dead.is_empty() { return }
     seen.clear()
     for n in dead { let _ = seen.insert(n.ix) }
+    release_sheets(mut rt.host, seen)
+    if !rt.host.dom.form_customs.is_empty() {
+        let d: view dom.Document = rt.host.doc
+        rt.host.dom.form_customs.retain { c => !seen.contains(d.root_of(c.node).ix) }
+    }
     forget_watches(mut rt, seen)
     for key in rt.host.events.attrs.keys() {
         let n = base.NodeId { ix: (key >> 32).to_u32() }
@@ -279,4 +350,77 @@ priv fn reclaim_markup(mut rt: js.Runtime) {
     }
     for n in dead { clear_markup_state(mut rt, n) }
     rt.host.doc.release_trees(dead, mut rt.host.dom.reclaimed)
+}
+
+/// CSS rules and declarations can outlive the element or the sheet wrapper.
+priv fn pin_sheet(mut a: Alive, h: Host, id: u32) {
+    if id >= h.cssom.sheets.len() || h.cssom.sheets[id].doc != h.at { return }
+    let slot = h.cssom.sheets[id].slot
+    if slot < h.view.sheets.len() { a.pin(h.doc, h.view.sheets[slot].owner) }
+}
+
+priv fn pin_rule(mut a: Alive, h: Host, id: u32) {
+    if id < h.cssom.rules.len() { pin_sheet(mut a, h, h.cssom.rules[id].sheet) }
+}
+
+priv fn live_binding<T>(rt: js.Runtime, s: Arena<T>, i: u64) -> bool {
+    s.cls[i] != 0 && s.obj[i] != NO_OBJ && rt.reached(s.obj[i])
+}
+
+priv fn pin_styles(mut a: Alive, rt: js.Runtime) {
+    let h: view Host = rt.host
+    let s: view Slots = h.slots
+    for i in 0..s.style_sheet.at.len() {
+        if live_binding(rt, s.style_sheet, i) { pin_sheet(mut a, h, s.style_sheet.at[i].id) }
+    }
+    for i in 0..s.css_rule.at.len() {
+        if live_binding(rt, s.css_rule, i) { pin_rule(mut a, h, s.css_rule.at[i].id) }
+    }
+    for i in 0..s.css_style_declaration.at.len() {
+        if live_binding(rt, s.css_style_declaration, i) && s.css_style_declaration.at[i].of is .Rule(id) { pin_rule(mut a, h, id) }
+    }
+    for i in 0..s.css_rule_list.at.len() {
+        if !live_binding(rt, s.css_rule_list, i) { continue }
+        match s.css_rule_list.at[i].of {
+            .Sheet(id) => pin_sheet(mut a, h, id)
+            .Rule(id) => pin_rule(mut a, h, id)
+            .None => {}
+        }
+    }
+    for i in 0..s.media_list.at.len() {
+        if !live_binding(rt, s.media_list, i) { continue }
+        match s.media_list.at[i].of {
+            .Sheet(id) => pin_sheet(mut a, h, id)
+            .Rule(id) => pin_rule(mut a, h, id)
+            .None => {}
+        }
+    }
+}
+
+/// Imports share their top sheet's owner. Release the entire group only
+/// after all loads, events and script references have finished.
+priv fn release_sheets(mut h: Host, dead: Set<u32>) {
+    let removed: Set<u32> = Set.new()
+    for i in 0u32..h.view.sheets.len().to_u32() {
+        let owner = h.view.sheets[i].owner
+        if !h.view.sheets[i].dead || owner == dom.PAGE || !dead.contains(h.doc.root_of(owner).ix) { continue }
+        if h.cssom.by_slot.remove((h.at, i)) is .Some(id) {
+            let _ = removed.insert(id)
+            h.cssom.sheets[id] = SheetNode { doc: NO_SLOT }
+            h.cssom.free_sheets.push(id)
+        }
+        let empty = new_slot(dom.PAGE, "", "", 0)
+        empty.dead = true
+        empty.state = .Failed
+        empty.blocking = false
+        h.view.sheets[i] = move empty
+        h.view.sheets_dirty = true
+    }
+    if removed.is_empty() { return }
+    for i in 0u32..h.cssom.rules.len().to_u32() {
+        if removed.contains(h.cssom.rules[i].sheet) {
+            h.cssom.rules[i] = RuleNode {}
+            h.cssom.free_rules.push(i)
+        }
+    }
 }

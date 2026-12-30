@@ -175,7 +175,10 @@ pub fn put_memo(mut rt: js.Runtime, owner: js.Value, id: u32, v: js.Value) {
     let list = if store.is_cell() { store.ix() } else { rt.new_list(2) }
     let at: u32 = 0
     // Lists have an odd capacity: both slots of the pair must fit.
-    while at + 1 < rt.list_cap(list) && rt.list_get(list, at).is_int() { at += 2 }
+    while at + 1 < rt.list_cap(list) && rt.list_get(list, at).is_int() {
+        if rt.list_get(list, at).as_int().to_u32() == id { break }
+        at += 2
+    }
     if at + 1 >= rt.list_cap(list) { list = rt.grow_list(list, at + 2) }
     rt.list_set(list, at, js.Value.int(id.to_i32()))
     rt.list_set(list, at + 1, v)

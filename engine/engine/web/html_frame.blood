@@ -128,6 +128,7 @@ pub fn Window_top(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     peer_window(mut rt, id)?
 }
 pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
+    if rt.host.view.retired { return js.NULL }
     let owner = rt.host.view.owner
     let id = rt.host.view.parent
     if id == NO_SLOT || owner.is_none() || !frame_access(rt.host, rt.host.at, id) { return js.NULL }

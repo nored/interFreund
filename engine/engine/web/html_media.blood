@@ -109,8 +109,6 @@ pub struct HtmlMedia {
     pub default_rate: f64 = 1.0
     pub time: f64 = 0.0
     pub source: Option<js.Root> = .None
-    pub tracks: Option<js.Root> = .None
-    pub track: Option<js.Root> = .None
     pub node: base.NodeId = base.NO_NODE
     pub candidates: Vec<(base.NodeId, str)> = []
     pub candidate: base.NodeId = base.NO_NODE
@@ -123,6 +121,13 @@ pub struct HtmlMedia {
 priv fn media_ix(mut h: Host, n: base.NodeId) -> u32 {
     let key = html_key(h, n)
     if h.html_api.media_ix.get_view(key) is .Some(i) { return i.to_owned() }
+    for i in 0u32..h.html_api.media.len().to_u32() {
+        if h.html_api.media[i].document != NO_SLOT { continue }
+        let generation = h.html_api.media[i].generation
+        h.html_api.media[i] = HtmlMedia { document: h.at, node: n, generation, muted: has_html(h.doc, n, "muted") }
+        h.html_api.media_ix.insert(key, i)
+        return i
+    }
     let i = h.html_api.media.len().to_u32()
     h.html_api.media_ix.insert(key, i)
     h.html_api.media.push(HtmlMedia { document: h.at, node: n, muted: has_html(h.doc, n, "muted") })
@@ -232,21 +237,21 @@ pub fn TextTrackList.trace(list: TextTrackList, mut m: Trace) { for v in list.ex
 
 pub fn HTMLTrackElement_ready_state() -> u16 { 0 }
 pub fn HTMLTrackElement_track(mut rt: js.Runtime, this: base.NodeId) -> Handle {
-    let i = media_ix(mut rt.host, this)
-    if rt.host.html_api.media[i].track is .Some(r) { return Handle { ix: unwrap(rt, rt.rooted(r)).ix } }
+    let owner = wrap_node(mut rt, this)
+    let old = web.bind.memo_of(rt, owner, 0x0300_0001)
+    if !old.is_empty() { return Handle { ix: unwrap(rt, old).ix } }
     let h = add_text_track(mut rt, TextTrack { owner: this })
     let v = wrap_text_track(mut rt, h)
-    let root = rt.root(v)
-    rt.host.html_api.media[i].track = .Some(root)
+    web.bind.put_memo(mut rt, owner, 0x0300_0001, v)
     h
 }
 pub fn HTMLMediaElement_text_tracks(mut rt: js.Runtime, this: base.NodeId) -> Handle {
-    let i = media_ix(mut rt.host, this)
-    if rt.host.html_api.media[i].tracks is .Some(r) { return Handle { ix: unwrap(rt, rt.rooted(r)).ix } }
+    let owner = wrap_node(mut rt, this)
+    let old = web.bind.memo_of(rt, owner, 0x0300_0001)
+    if !old.is_empty() { return Handle { ix: unwrap(rt, old).ix } }
     let h = add_text_track_list(mut rt, TextTrackList { owner: this })
     let v = wrap_text_track_list(mut rt, h)
-    let root = rt.root(v)
-    rt.host.html_api.media[i].tracks = .Some(root)
+    web.bind.put_memo(mut rt, owner, 0x0300_0001, v)
     h
 }
 pub fn HTMLMediaElement_add_text_track(mut rt: js.Runtime, this: base.NodeId, kind: TextTrackKind, label: str, language: str) -> Handle {

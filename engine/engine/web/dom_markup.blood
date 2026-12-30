@@ -123,7 +123,7 @@ priv fn content_target(d: dom.Document, n: base.NodeId) -> base.NodeId {
 pub fn set_inner_html(mut rt: js.Runtime, n: base.NodeId, text: str, shadows: bool) fails { js.Throw } {
     let target = content_target(rt.host.doc, n)
     let first = rt.host.doc.nodes.len()
-    let track = !shadows && target == n && collectable_document(rt) && rt.host.doc.at(n).owner == dom.PAGE
+    let track = collectable_document(rt) && rt.host.doc.at(n).owner == dom.PAGE
     let recycle = track && !rt.host.dom.reclaimed.is_empty()
     let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows, false, false, recycle)? }
     if !recycle && rt.host.dom.retired.is_empty() && !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
@@ -161,20 +161,19 @@ priv fn passive_node(d: dom.Document, i: u32) -> bool {
     true
 }
 
-/// Only move a complete parser suffix. A template, shadow tree or separate
-/// form association can refer to nodes outside the ordinary child links.
+/// Only move a complete parser suffix. Every parent and host must be
+/// inside it. Separate form associations have their own index.
 priv fn movable_fragment(d: dom.Document, first: u64, f: base.NodeId, passive: bool) -> bool {
     if f.ix + 1 != d.nodes.len() || f.ix <= first ||
         !d.is_element(base.NodeId { ix: first.to_u32() }, base.atom.HTML) || !d.nodes[first].attrs.is_empty() { return false }
-    let count = first + 1
-    let at = d.at(f).first
-    while at.is_some() {
-        if at.ix <= first || at.ix >= f.ix || d.at(at).content.is_some() || d.at(at).shadow.is_some() ||
-            d.parser_forms.contains(at.ix) || d.script_node == at || (passive && !passive_node(d, at.ix)) { return false }
-        count += 1
-        at = d.next_in(at, f)
+    if d.nodes[first].shadow.is_some() || d.nodes[first].first.is_some() { return false }
+    for i in first + 1..f.ix.to_u64() {
+        let x: view dom.Node = d.nodes[i]
+        let parent = if x.host.is_some() { x.host } else { x.parent }
+        if parent.ix <= first || parent.ix > f.ix || d.parser_forms.contains(i.to_u32()) ||
+            d.script_node.ix == i || (passive && !passive_node(d, i.to_u32())) { return false }
     }
-    count == f.ix
+    true
 }
 
 priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {

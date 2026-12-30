@@ -87,6 +87,31 @@ and mutation records across collections. They check that reattached nodes
 survive and that further writes reuse space after the script releases its
 references.
 
+## Resources owned by detached elements
+
+The collector follows host links from shadow roots, template contents and
+attribute nodes. A script that keeps a node inside a closed shadow tree
+also keeps its host. The renderer waits for custom element reactions,
+resource events and pending loads before it reuses the affected nodes.
+
+Canvas contexts and text tracks now stay alive through their owners and
+script references. The renderer releases unused canvas surfaces and clears
+media state before reusing a slot. Each media request carries a generation
+number so that a late response cannot overwrite a new clip.
+
+Detached stylesheets keep their rules while scripts can still read them.
+After the last reference and load event, the renderer can reuse the sheet
+and rule slots. A removed inline frame can return its document slot after
+unload if it never navigated and has no script realm, window proxy, child
+document, outstanding request or history entry.
+
+The ARM64 Linux tests in `renderer/owner_tests.blood` force collection
+between batches. They check 300 custom elements with closed shadow roots,
+40 templates with saved attributes, 40 painted canvases, 20 transferred
+canvases, 240 replacements of paired video and audio elements, 32 styles
+and 40 inline frames. They check slot counts and the contents of saved
+objects. These tests do not measure sustained playback or network loads.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated
@@ -95,13 +120,10 @@ references.
   latest 64 units for matching source, document URL and realm. It skips
   declarations, nested functions, template literals and debugging or
   coverage runs.
-* Delayed reuse covers `innerHTML` in a single HTML document after parsing.
-  Separate lifetimes still prevent reuse for shadow and template trees,
-  custom element registries, foreign markup, materialized attribute nodes,
-  canvases, embedded documents, media and stylesheet owners. Other DOM
-  removal paths can still retain detached nodes. The iframe test checks
-  pixel storage across 12 replacements. It does not measure retained
-  document or media records.
+* Delayed reuse covers `innerHTML` in HTML documents after parsing.
+  Foreign markup, isolated script worlds and other DOM removal paths
+  can still retain detached nodes. Scripted frames, navigated frames and
+  frames with outstanding references can retain document records.
 * Sustained operation on a Zero 2 W remains unverified. Board measurements
   need the actual firmware split and kernel command line, memory and CMA
   totals and availability, CPU use, swap activity, restarts and visible

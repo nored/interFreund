@@ -266,10 +266,10 @@ priv fn forget_slots(mut h: Host) {
 
 priv fn sheet_of_slot(mut h: Host, slot: u32) -> u32 {
     if h.cssom.by_slot.lookup((h.at, slot)) is .Some(id) { return id }
-    let id = h.cssom.sheets.len().to_u32()
+    let id = h.cssom.free_sheets.pop() ?? h.cssom.sheets.len().to_u32()
     let s: view SheetSlot = h.view.sheets[slot]
     let node = SheetNode { doc: h.at, slot, media: css.media_list(s.media), disabled: s.disabled, base_url: s.sheet.base_url.clone() }
-    h.cssom.sheets.push(move node)
+    if id == h.cssom.sheets.len() { h.cssom.sheets.push(move node) } else { h.cssom.sheets[id] = move node }
     h.cssom.by_slot.insert((h.at, slot), id)
     id
 }
@@ -289,12 +289,13 @@ priv fn keep_rules(mut h: Host, raw: [css.RawRule], sheet: u32, parent: u32) -> 
     out
 }
 priv fn keep_rule(mut h: Host, r: css.RawRule, sheet: u32, parent: u32) -> u32 {
-    let id = h.cssom.rules.len().to_u32()
+    let id = h.cssom.free_rules.pop() ?? h.cssom.rules.len().to_u32()
     let decls = r.decls.clone()
     if r.name == "font-face" {
         for d in r.descs { decls.items.push(css.Decl { id: 0, name: d.0.clone(), v: .Raw(d.1.clone()) }) }
     }
-    h.cssom.rules.push(RuleNode { name: r.name.clone(), prelude: r.prelude.clone(), decls: move decls, descs: r.descs.clone(), block: r.block, sheet, parent })
+    let node = RuleNode { name: r.name.clone(), prelude: r.prelude.clone(), decls: move decls, descs: r.descs.clone(), block: r.block, sheet, parent }
+    if id == h.cssom.rules.len() { h.cssom.rules.push(move node) } else { h.cssom.rules[id] = move node }
     let kids = keep_rules(mut h, r.kids, sheet, id)
     h.cssom.rules[id].kids = move kids
     id

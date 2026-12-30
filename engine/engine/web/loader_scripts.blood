@@ -240,22 +240,34 @@ priv fn script_tasks(mut p: Page) -> bool {
             let _ = dispatch(mut p, .HtmlResources)
             changed = true
         }
-        let media_events = std.mem.take(mut p.host.view.scripts.media_events)
+        // Keep this batch visible to the collector while callbacks run.
+        // A callback can queue more work or replace the entire document.
+        let media_events = p.host.view.scripts.media_events.len()
         let opened = p.host.view.scripts.opens
-        for (ix, generation, n, kind) in media_events {
+        for i in 0..media_events {
             if p.host.view.scripts.opens != opened { break }
+            let (ix, generation, n, kind) = p.host.view.scripts.media_events[i].clone()
             // A durationchange handler can start a different load before loadedmetadata.
             if ix >= p.host.html_api.media.len() || p.host.html_api.media[ix].generation != generation { continue }
             fire(mut p, kind, n)
             changed = true
         }
-        let finished = std.mem.take(mut p.host.view.scripts.resources)
+        if media_events != 0 && p.host.view.scripts.opens == opened {
+            let index: u64 = 0
+            p.host.view.scripts.media_events.retain { _ => { index += 1; index > media_events } }
+        }
+        let finished = p.host.view.scripts.resources.len()
         let before = p.host.view.scripts.opens
-        for r in finished {
+        for i in 0..finished {
             // A listener opened the document again: the others are for nodes that are gone.
             if p.host.view.scripts.opens != before { break }
+            let r = p.host.view.scripts.resources[i]
             fire(mut p, if r.1 { "load" } else { "error" }, r.0)
             changed = true
+        }
+        if finished != 0 && p.host.view.scripts.opens == before {
+            let index: u64 = 0
+            p.host.view.scripts.resources.retain { _ => { index += 1; index > finished } }
         }
         while p.host.view.scripts.blocking != NO_SLOT && !blocked(p.host) {
             let ix = p.host.view.scripts.blocking

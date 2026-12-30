@@ -20,7 +20,8 @@ pub fn Element_attach_shadow(mut rt: js.Runtime, this: base.NodeId, init: Shadow
         rt.host.doc.nodes[old.ix].flags &= ~dom.F_SHADOW_DECLARATIVE
         return old
     }
-    let s = rt.host.doc.create_shadow(this, flags)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let s = rt.host.doc.create_shadow(this, flags, spare)
     let owner = rt.host.doc.nodes[this.ix].owner
     rt.host.doc.nodes[s.ix].owner = owner
     let registry = if init.custom_element_registry is .Some(r) { r.ix } else { registry_of(rt.host, owner) }

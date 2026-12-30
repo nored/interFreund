@@ -355,8 +355,11 @@ pub fn Document.adopt(mut d: Document, n: base.NodeId, owner: base.NodeId) {
 }
 
 /// An `Attr` node on its own.
-pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, prefix: base.Atom, owner: base.NodeId) -> base.NodeId {
-    add(mut d, Node { kind: .Attribute, name, prefix, ns: space.ns, uri: space.uri, owner })
+pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, prefix: base.Atom, owner: base.NodeId, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    let node = Node { kind: .Attribute, name, prefix, ns: space.ns, uri: space.uri, owner }
+    if spare.is_none() { return add(mut d, move node) }
+    d.nodes[spare.ix] = move node
+    spare
 }
 
 /// Something no other change shows, such as `:defined`, is different: styles must be done again.
@@ -446,6 +449,9 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
         node.first = packed_link(node.first, first, slots)
         node.last = packed_link(node.last, first, slots)
         node.parent = packed_link(node.parent, first, slots)
+        node.host = packed_link(node.host, first, slots)
+        node.shadow = packed_link(node.shadow, first, slots)
+        node.content = packed_link(node.content, first, slots)
         if node.parent.is_none() {
             node.prev = base.NO_NODE
             node.next = base.NO_NODE
