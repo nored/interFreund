@@ -16,7 +16,7 @@ priv fn paint_picture(mut p: Painter, mut db: fonts.FontDb, images: Images, ix: 
             paint_vector(mut p, mut db, images, ix, d, dst, part)
             if alpha < 1.0 { p.c.pop_layer() }
         }
-        .Broken => {}
+        .Broken | .Vacant => {}
     }
 }
 
@@ -318,7 +318,7 @@ pub fn picture_bitmap(mut db: fonts.FontDb, images: Images, ix: u32) -> Option<r
     match images.items[ix] {
         .Pixels(b) => return .Some(b.clone())
         .Encoded(e) => return e.decode(e.w.to_f32(), e.h.to_f32())
-        .Broken => return .None
+        .Broken | .Vacant => return .None
         .Vector(_) => {}
     }
     let size = images.items[ix].natural()

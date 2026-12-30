@@ -49,7 +49,7 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
     }
     let delay = if kind is .Timer && a.argc > 1 { rt.to_number(rt.arg(a, 1))?.to_u32() } else { 0 }
     let args: Vec<js.Root> = []
-    if kind is .Timer && a.argc > 2 {
+    if kind is .Timer && !f.is_string() && a.argc > 2 {
         for i in 2..a.argc { args.push(rt.root(rt.arg(a, i))) }
     }
     let fn_root = rt.root(f)
@@ -72,9 +72,13 @@ pub fn run_later(mut rt: js.Runtime, f: js.Value) {
 
 priv fn release_timer(mut rt: js.Runtime, handle: u32) {
     if rt.host.view.scripts.callbacks.remove(handle) is .Some(t) {
-        rt.unroot(t.fn_root)
-        for arg in t.args { rt.unroot(arg) }
+        unroot_timer(mut rt, t)
     }
+}
+
+priv fn unroot_timer(mut rt: js.Runtime, t: Timer) {
+    rt.unroot(t.fn_root)
+    for arg in t.args { rt.unroot(arg) }
 }
 
 priv fn timer_call(mut rt: js.Runtime, kind: Callback, handle: u32, stamp: f64) fails { js.Throw } {
@@ -96,7 +100,7 @@ priv fn timer_call(mut rt: js.Runtime, kind: Callback, handle: u32, stamp: f64) 
         let source = rt.to_utf8(f)
         if csp_eval(mut rt) is .Some(_) { return }
         let place = rt.host.doc.url.clone()
-        let _ = rt.eval_script(source, place)?
+        let _ = rt.eval_timer(source, place)?
     } else {
         let _ = rt.call_open(f, rt.global(), args)?
     }

@@ -397,6 +397,10 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         if a.interval > 0 {
             a.at = t + 50_000_000
             p.host.scheduler.alarms.push(move a)
+        } else if p.host.view.scripts.callbacks.remove(handle) is .Some(timer) {
+            // No dispatch will release this timeout's function and arguments.
+            let realm = p.host.view.scripts.realm
+            if realm < p.runtimes.len_linear() { unroot_timer(mut p.runtimes[realm], timer) }
         }
         p.host.enter(back)
         return 0

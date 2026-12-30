@@ -358,25 +358,63 @@ priv fn cv_sizes(h: Host, mut out: Map<u32, layout.Replaced>) {
     }
 }
 
-/// Outside dispatch the document’s slots live in its idle runtime.
-/// Read the owning realm directly instead of building a document-to-realm table.
-priv fn cv_prepare(mut p: Page) {
+/// Outside dispatch the document's slots live in its idle runtime.
+priv fn cv_source_slot(p: Page, k: u64) -> Option<(u32, Ref)> {
+    let doc = (k >> 32).to_u32()
+    if doc >= p.host.documents() || inactive_frame(p.host, doc) { return .None }
+    // Child frames can get their first layout later in paint_frames.
+    if doc == p.host.at && p.host.box_of(base.NodeId { ix:k.to_u32() }).is_none() { return .None }
+    let realm = frame_view(p.host, doc).scripts.realm
+    if realm >= p.runtimes.len_linear() { return .None }
+    .Some((realm, p.host.canvases.nodes.lookup(k)?))
+}
+
+priv fn cv_changed(p: Page, realm: u32, r: Ref, prior: Option<u32>) -> bool {
+    let c: view raster.Canvas = cv(p.runtimes[realm], r).surface
+    if c.dirty() { return true }
+    // Resizing to zero clears the old picture without touching any pixels.
+    let .Some(ix) = prior else { return false }
+    if p.host.pictures.items[ix] is .Pixels(b) { return b.w != c.w || b.h != c.h }
+    true
+}
+
+priv fn cv_pending(p: Page) -> bool {
     for k in p.host.canvases.nodes.keys_view() {
-        let doc = k >> 32
-        if doc != p.host.at && doc >= p.host.parked.len() { continue }
-        let n = base.NodeId { ix:k.to_u32() }
-        if doc == p.host.at && p.host.box_of(n).is_none() { continue }
-        let .Some(r) = p.host.canvases.nodes.lookup(k) else { continue }
-        let realm = if doc == p.host.at { p.host.view.scripts.realm } else { p.host.parked[doc].view.scripts.realm }
-        if realm >= p.runtimes.len_linear() { continue }
-        let picture = paint.Picture.Pixels(cv_srgb(cv(p.runtimes[realm], r)))
-        if p.host.canvases.pictures.lookup(k) is .Some(i) && i < p.host.pictures.items.len() {
-            p.host.pictures.items[i] = move picture
+        let .Some((realm, r)) = cv_source_slot(p, k) else { continue }
+        if cv_changed(p, realm, r, p.host.canvases.pictures.lookup(k)) { return true }
+    }
+    false
+}
+
+priv fn cv_presented(mut rt: js.Runtime, r: Ref) {
+    edit_cv(mut rt.host.slots, r) { mut c => c.surface.presented() }
+}
+
+priv fn cv_prepare(mut p: Page) {
+    for i in 0..p.host.canvases.nodes.len() {
+        let k = p.host.canvases.nodes.keys_view()[i]
+        let .Some((realm, r)) = cv_source_slot(p, k) else { continue }
+        let prior = p.host.canvases.pictures.lookup(k)
+        if prior.is_some() && !cv_changed(p, realm, r, prior) { continue }
+        let bitmap = cv_srgb(cv(p.runtimes[realm], r))
+        cv_presented(mut p.runtimes[realm], r)
+        if prior is .Some(ix) {
+            p.host.pictures.items[ix] = .Pixels(move bitmap)
         } else {
-            let at = p.host.pictures.items.len().to_u32()
-            p.host.pictures.items.push(move picture)
+            let at = p.host.pictures.add_surface(move bitmap)
             p.host.canvases.pictures.insert(k,at)
         }
+    }
+}
+
+priv fn discard_canvases(mut h: Host, doc: u32) {
+    for k in h.canvases.nodes.keys() {
+        if k >> 32 != doc { continue }
+        let _ = h.canvases.nodes.remove(k)
+        if h.canvases.pictures.remove(k) is .Some(ix) { h.pictures.release_surface(ix) }
+    }
+    for k in h.canvases.placeholders.keys() {
+        if k >> 32 == doc { let _ = h.canvases.placeholders.remove(k) }
     }
 }
 

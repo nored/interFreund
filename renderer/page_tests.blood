@@ -1,5 +1,188 @@
 namespace renderer
 
+priv fn frame_page(html: str) -> web.Page {
+    let p = web.Page.open(net.Handle.offline(), options(80, 60, 96))
+    let _ = p.set_content(html, "https://example.test/")
+    p
+}
+
+priv fn first_frame(mut p: web.Page, mut frames: web.FrameState) -> bool {
+    p.wait(.Load, 5000) ?? return false
+    p.host.deadline = std.u64.MAX
+    p.pause_time() >= 0.0 && (p.next_frame(mut frames, true) ?? .None).is_some()
+}
+
+test "an interval keeps running without painting until it changes the page" {
+    let p = frame_page("<body style='background:white'></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        globalThis.calls = 0;
+        setInterval(() => {
+            if (++calls === 5) {
+                document.body.style.background = 'red';
+                void document.body.offsetWidth;
+            }
+        }, 100);
+        """)?
+    for _i in 0..4 {
+        assert p.step_time(100_000_000)
+        assert p.next_frame(mut frames)?.is_none()
+    }
+    assert p.evaluate("calls")? == "4"
+    assert p.step_time(100_000_000)
+    let .Some(bitmap) = p.next_frame(mut frames)? else { assert false; return }
+    assert bitmap.px[0] == 255 && bitmap.px[1] == 0 && bitmap.px[2] == 0
+    assert p.step_time(SECOND)
+    assert p.evaluate("calls")? == "15"
+    assert p.next_frame(mut frames)?.is_none()
+}
+
+test "canvas writes and scrolling repaint without a DOM edit" {
+    let p = frame_page("<body style='margin:0;height:400px'><canvas width=40 height=40></canvas>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("globalThis.ctx = document.querySelector('canvas').getContext('2d'); true")?
+    let _ = p.next_frame(mut frames)?
+    let version = p.host.doc.version
+    let _ = p.evaluate("ctx.fillStyle = 'blue'")?
+    assert p.next_frame(mut frames)?.is_none()
+    let _ = p.evaluate("ctx.fillRect(0,0,20,20)")?
+    let .Some(bitmap) = p.next_frame(mut frames)? else { assert false; return }
+    assert bitmap.px[0] == 0 && bitmap.px[2] == 255
+    assert p.next_frame(mut frames)?.is_none()
+    let _ = p.evaluate("scrollTo(0,100)")?
+    assert p.next_frame(mut frames)?.is_some()
+    assert p.host.doc.version == version
+    assert p.next_frame(mut frames)?.is_none()
+}
+
+test "a finished animation stops producing frames" {
+    let p = frame_page("<body><div style='background:black;height:30px'></div>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("document.querySelector('div').animate([{opacity:0},{opacity:1}], {duration:500,fill:'forwards'}); true")?
+    for step in [100_000_000u64, 100_000_000, SECOND] {
+        assert p.step_time(step)
+        assert p.next_frame(mut frames)?.is_some()
+    }
+    assert p.step_time(SECOND)
+    assert p.next_frame(mut frames)?.is_none()
+}
+
+test "a child document repaints independently of the parent DOM" {
+    let p = frame_page("<body style='margin:0'><iframe style='border:0' srcdoc='<body></body>'></iframe>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let version = p.host.doc.version
+    let _ = p.evaluate("document.querySelector('iframe').contentDocument.body.style.background = 'blue'")?
+    let .Some(bitmap) = p.next_frame(mut frames)? else { assert false; return }
+    assert bitmap.px[0] == 0 && bitmap.px[2] == 255
+    assert version == p.host.doc.version
+    assert p.next_frame(mut frames)?.is_none()
+}
+
+priv fn timer_roots(p: web.Page) -> u64 {
+    let rt: view js.Runtime = p.runtimes[p.host.view.scripts.realm]
+    rt.roots.len() - rt.free_roots.len()
+}
+
+test "completed, cancelled and suppressed timers release their callbacks and arguments" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("globalThis.calls = 0; function count(x) { calls += x.n; }")?
+    let roots = timer_roots(p)
+    let _ = p.evaluate("""
+        for (let i = 0; i < 128; ++i) {
+            clearInterval(setInterval(count, 20, {n: 2}));
+            setTimeout(count, 10, {n: 1});
+            setTimeout(count, 30, {n: 1});
+        }
+        """)?
+    assert p.step_time(20_000_000)
+    assert p.host.view.scripts.callbacks.len() == 128
+    p.host.tools.scripts_off = true
+    assert p.step_time(20_000_000)
+    p.host.tools.scripts_off = false
+    p.collect_garbage(p.top)
+    assert p.host.view.scripts.callbacks.is_empty()
+    assert timer_roots(p) == roots
+    assert p.evaluate("calls")? == "128"
+    assert p.next_frame(mut frames)?.is_none()
+}
+
+test "string intervals reuse compiled code without retaining ignored arguments" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("globalThis.calls = 0")?
+    let roots = timer_roots(p)
+    let _ = p.evaluate("globalThis.id = setInterval('calls++', 10, {unused:1})")?
+    assert p.step_time(100_000_000)
+    p.collect_garbage(p.top)
+    let realm = p.host.view.scripts.realm
+    let units = p.runtimes[realm].units.len()
+    let metadata = p.runtimes[realm].metadata_bytes
+    assert timer_roots(p) == roots + 1
+    for _i in 0..99 {
+        assert p.step_time(100_000_000)
+        assert p.next_frame(mut frames)?.is_none()
+    }
+    p.collect_garbage(p.top)
+    assert p.runtimes[realm].units.len() == units
+    assert p.runtimes[realm].metadata_bytes == metadata
+    assert p.evaluate("clearInterval(id); calls")? == "1000"
+    assert timer_roots(p) == roots
+}
+
+test "unobserved text updates keep a bounded node count and preserve exposed nodes" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("document.body.textContent = '0'")?
+    let count = p.host.doc.nodes.len()
+    let _ = p.evaluate("for (let i=1; i<=1000; i++) document.body.textContent = String(i)")?
+    assert p.host.doc.nodes.len() == count
+    assert p.next_frame(mut frames)?.is_some()
+    let _ = p.evaluate("document.body.textContent = '1000'")?
+    assert p.next_frame(mut frames)?.is_none()
+    assert p.evaluate("""
+        const old = document.body.firstChild;
+        document.body.textContent = 'new';
+        old.parentNode === null && old.data === '1000' && old !== document.body.firstChild
+        """)? == "true"
+    assert p.evaluate("""
+        const obs = new MutationObserver(() => {});
+        obs.observe(document.body, { childList: true });
+        document.body.textContent = 'new';
+        const change = obs.takeRecords()[0];
+        change.removedNodes[0] !== change.addedNodes[0] && change.addedNodes[0] === document.body.firstChild
+        """)? == "true"
+}
+
+test "replacing a painted iframe reuses its pixel storage slot" {
+    let p = frame_page("<body><iframe srcdoc='<body></body>'></iframe>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let slots = p.host.pictures.items.len()
+    assert slots > 0
+    for i in 0..12 {
+        let _ = p.evaluate("document.querySelector('iframe').srcdoc = '<body id=x$i></body>'")?
+        p.wait(.Load, 2000)?
+        assert p.next_frame(mut frames)?.is_some()
+        assert p.host.pictures.items.len() == slots
+    }
+}
+
 test "unsupported containers and absent audio hardware cannot claim playback" {
     for t in ["","video/mp4","video/webm; codecs=vp9","audio/ogg","audio/mpeg","video/avi; codecs=h264","audio/wav; codecs=3"] {
         assert web.HTMLMediaElement_can_play_type(t,true).is_empty()

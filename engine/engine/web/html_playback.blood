@@ -7,8 +7,8 @@ priv fn media_notify(mut h: Host, i: u32, kind: str) {
 }
 
 priv fn clear_media(mut h: Host, i: u32) {
-    let ix = h.html_api.media[i].picture
-    if ix < h.pictures.items.len() { h.pictures.items[ix] = .Broken }
+    let ix = std.mem.replace(mut h.html_api.media[i].picture, std.u32.MAX)
+    h.pictures.release_surface(ix)
     h.html_api.media[i].clip = playback.Clip {}
     h.html_api.media[i].time = 0.0
     h.html_api.media[i].ended = false
@@ -46,8 +46,7 @@ priv fn video_frame(mut h: Host, i: u32, index: u64) -> bool {
     let ix = h.html_api.media[i].picture
     if ix < h.pictures.items.len() { h.pictures.items[ix] = .Pixels(move map) }
     else {
-        h.html_api.media[i].picture = h.pictures.items.len().to_u32()
-        h.pictures.items.push(.Pixels(move map))
+        h.html_api.media[i].picture = h.pictures.add_surface(move map)
     }
     true
 }

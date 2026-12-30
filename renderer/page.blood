@@ -37,14 +37,12 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
     let audio_due = 0u64
     let audio_bytes = std.bytes.Bytes.new()
     let phase = 0u64
-    let video_dirty = false
     let connectivity = 0u64
     let heartbeat = 0u64
     let flush = 0u64
-    let last_paint = 0u64
-    let last_version = 0u64
+    let first = true
+    let frames = web.FrameState.new()
     let last_hash = 0u64
-    let dirty = true
     let refresh = std.u64.MAX
     let target = ""
     loop {
@@ -52,9 +50,9 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
         if now >= refresh {
             let _ = p.goto_timed(target, 40000) ?? return 2
             refresh = std.u64.MAX
-            last_paint = 0
+            first = true
         }
-        if p.host.view.phase is .Requested | .Loading | .Failed || last_paint == 0 {
+        if p.host.view.phase is .Requested | .Loading | .Failed || first {
             if (try std.sys.Stdio.write_out(b"L")).is_err() { return 1 }
             if p.host.view.phase is .Requested {
                 let until = web.deadline_in(40000)
@@ -65,8 +63,7 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
             // the engine's per-task limit throughout the session.
             p.host.deadline = std.u64.MAX
             connectivity = 0
-            last_paint = 0
-            dirty = true
+            first = true
             refresh = std.u64.MAX
         }
         if p.take_refresh(p.top) is .Some(r) {
@@ -92,37 +89,27 @@ priv fn serve(mut p: web.Page, w: u32, h: u32, device: Speaker) -> u8 needs { st
         if now >= audio_due || now >= next {
             let samples: [i32;1920] = [0;1920]
             let media = p.host.advance_media(now,now >= next,mut samples)
-            if media.0 { video_dirty = true }
             if now >= audio_due {
                 if media.1 && device.fd >= 0 { output(device,samples,mut audio_bytes,mut phase) }
                 audio_due = if media.1 { now + SECOND/50 } else { std.u64.MAX }
             }
         }
         if now >= next {
-            let motion = video_dirty || !p.host.cssom.anims.is_empty()
-            video_dirty = false
-            if dirty || motion { let _ = p.present() }
-            let version = p.host.doc.version
-            if last_paint == 0 || last_version != version || motion || (dirty && now >= last_paint + SECOND / 4) {
-                let bitmap = p.screenshot(web.ShotOptions {}) ?? return 2
+            let frame = p.next_frame(mut frames, first) ?? return 2
+            if move frame is .Some(bitmap) {
                 if bitmap.w != w || bitmap.h != h { return 3 }
                 let hash = std.bytes.load_u64_le(std.hash.blake3(bitmap.px), 0)
-                if last_paint == 0 || last_hash != hash {
+                if first || last_hash != hash {
                     if (try std.sys.Stdio.write_out(b"F")).is_err() { return 1 }
                     if (try std.sys.Stdio.write_out(bitmap.px)).is_err() { return 1 }
                     last_hash = hash
                 }
-                last_paint = now
-                last_version = version
-                dirty = false
+                first = false
             }
             // Leave CPU time for the compositor even on a continuously animated page.
             next = std.perf.now_ns() + SECOND / 10
         }
-        if p.pump(std.num.min(next,audio_due)) {
-            dirty = true
-            if audio_due == std.u64.MAX && device.fd >= 0 { audio_due = 0 }
-        }
+        if p.pump(std.num.min(next,audio_due)) && audio_due == std.u64.MAX && device.fd >= 0 { audio_due = 0 }
     }
 }
 

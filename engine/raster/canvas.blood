@@ -98,6 +98,7 @@ pub fn Canvas.over(move bm: Bitmap) -> Canvas {
     if bm.px.len() < need { bm.px.resize_u8(need,0) }
     Canvas {
         w: bm.w, h: bm.h, ox: 0, oy: 0, m: base.IDENTITY
+        drawn: Clip { x0: 0, y0: 0, x1: bm.w.to_i32(), y1: bm.h.to_i32() }
         clip: Clip { x0: 0, y0: 0, x1: bm.w.to_i32(), y1: bm.h.to_i32() }
         states: [], masks: [], layers: [], scan: Scan.new(), line: [], bm: move bm
     }
@@ -115,6 +116,17 @@ pub fn Canvas.pixels(c: Canvas) -> view Bitmap { c.bm }
 pub fn Canvas.backing(c: Canvas) -> view Bitmap {
     if c.layers.is_empty() { return c.bm }
     c.layers[0].bm
+}
+
+/// Open layers affect the backing bitmap only once they are composited.
+pub fn Canvas.dirty(c: Canvas) -> bool {
+    let area = if c.layers.is_empty() { c.drawn } else { c.layers[0].drawn }
+    !area.is_empty()
+}
+
+pub fn Canvas.presented(mut c: Canvas) {
+    let empty = Clip { x0: 0, y0: 0, x1: 0, y1: 0 }
+    if c.layers.is_empty() { c.drawn = empty } else { c.layers[0].drawn = empty }
 }
 /// Direct pixel writes (Canvas 2D putImageData) bypass the transform and clip.
 pub fn Canvas.edit_pixels(mut c: Canvas, f: (mut [u8]) -> ()) {

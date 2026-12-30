@@ -9,6 +9,8 @@ pub enum Picture {
     /// An SVG image: its own document, painted at the size it's used.
     Vector(dom.Document)
     Broken
+    /// Released pixel storage. Encoded images and SVGs keep stable cache indices.
+    Vacant
 }
 
 /// An image file and what its header says. `w` and `h` are the size after EXIF orientation.
@@ -54,6 +56,26 @@ pub struct Options {
 
 pub fn Images.new() -> Images { Images { by_url: Map.new(), items: [] } }
 
+pub fn Images.add_surface(mut im: Images, move bitmap: raster.Bitmap) -> u32 {
+    for i in 0..im.items.len() {
+        if im.items[i] is .Vacant {
+            im.items[i] = .Pixels(move bitmap)
+            return i.to_u32()
+        }
+    }
+    let ix = im.items.len().to_u32()
+    im.items.push(.Pixels(move bitmap))
+    ix
+}
+
+pub fn Images.release_surface(mut im: Images, ix: u32) {
+    if ix >= im.items.len() || !(im.items[ix] is .Pixels(_)) { return }
+    im.items[ix] = .Vacant
+    while !im.items.is_empty() && im.items[im.items.len()-1] is .Vacant {
+        im.items.truncate(im.items.len()-1)
+    }
+}
+
 /// Register `p` under `url`, replacing nothing that's already painted.
 pub fn Images.add(mut im: Images, url: str, move p: Picture) -> u32 {
     let ix = im.items.len().to_u32()
@@ -79,7 +101,7 @@ pub fn Picture.natural(p: Picture) -> layout.Replaced {
         .Pixels(b) => sized(b.w, b.h)
         .Encoded(e) => sized(e.w, e.h)
         .Vector(d) => if stretches(d, svg_root(d)) { sized(0, 0) } else { svg_natural(d, svg_root(d)) }
-        .Broken => layout.Replaced { w: 0.0, h: 0.0, ratio: 0.0 }
+        .Broken | .Vacant => layout.Replaced { w: 0.0, h: 0.0, ratio: 0.0 }
     }
 }
 

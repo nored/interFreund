@@ -9,11 +9,31 @@ pub fn Runtime.eval_external(mut rt: Runtime, source: str, name: str) -> Value f
     eval_source(mut rt, source, name, true)?
 }
 
-priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> Value fails { Throw } {
+pub fn Runtime.eval_timer(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+    eval_source(mut rt, source, name, false, true)?
+}
+
+priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool, timer: bool = false) -> Value fails { Throw } {
     rt.poll()?
     if source.len() > rt.heap_limit {
         rt.terminated = true
         fail rt.range_error("JavaScript source exceeds heap limit")
+    }
+    // Linked scripts live for the realm's lifetime. Reuse recent timer code
+    // without keeping another copy of the source or retaining a closure.
+    let reuse = timer && !rt.host.view.debug_evals && !rt.host.tools.recording_coverage &&
+        rt.origin_row == 0 && rt.origin_column == 0 && !source.contains("`")
+    if reuse {
+        let i = rt.units.len()
+        while i > rt.units.len().saturating_sub(64) {
+            i -= 1
+            let u: view Unit = rt.units[i]
+            if u.timer && u.realm == rt.realm && u.name == name && u.tree.text().eq(source) {
+                let first = u.first
+                let f = closure(mut rt, first, rt.realms[rt.realm].lexical)
+                return rt.call_open(f, rt.global(), [])?
+            }
+        }
     }
     let tree = parse_web(mut rt.host, source, ScriptOptions { external, module: false }) catch {
         js.ast.SyntaxError { message, pos } => { fail source_error(mut rt, message, source, name, pos) }
@@ -21,6 +41,16 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
     if !external && !tree.is_module && name == "" {
         let v = immediate_primitive(mut rt, tree, false)?
         if !v.is_empty() { return v }
+    }
+    // Declaration checks need the original syntax, which compilation discards.
+    // Tagged templates also need a fresh template object for each script.
+    if reuse && !tree.is_module && tree.funcs.len() == 1 && tree.bindings.is_empty() &&
+        tree.list(tree.scopes[0].hoisted).is_empty() && source_url(source).is_empty() {
+        let index = rt.units.len()
+        defer {
+            if rt.funcs[rt.units[index].first].start != NIL { rt.units[index].timer = true }
+        }
+        return rt.eval_program(move tree, name)?
     }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }
