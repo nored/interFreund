@@ -157,7 +157,8 @@ pub fn set_text_content(mut rt: js.Runtime, n: base.NodeId, s: str) {
 }
 
 pub fn new_text(mut rt: js.Runtime, s: str, owner: base.NodeId) -> base.NodeId {
-    let t = rt.host.doc.create_text(s)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let t = rt.host.doc.create_text(s, spare)
     rt.host.doc.nodes[t.ix].owner = owner
     t
 }
@@ -541,7 +542,10 @@ pub fn CharacterData_delete_data(mut rt: js.Runtime, this: base.NodeId, offset: 
 pub fn CharacterData_replace_data(mut rt: js.Runtime, this: base.NodeId, offset: u32, count: u32, data: str) fails { js.Throw } { replace_data(mut rt, this, offset, count, data)? }
 
 pub fn Text_new(mut rt: js.Runtime, data: str) -> base.NodeId { new_text(mut rt, data, dom.PAGE) }
-pub fn Comment_new(mut rt: js.Runtime, data: str) -> base.NodeId { rt.host.doc.create_comment(data) }
+pub fn Comment_new(mut rt: js.Runtime, data: str) -> base.NodeId {
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    rt.host.doc.create_comment(data, spare)
+}
 pub fn DocumentFragment_new(mut rt: js.Runtime) -> base.NodeId { rt.host.doc.create_fragment() }
 
 pub fn Text_split_text(mut rt: js.Runtime, this: base.NodeId, offset: u32) -> base.NodeId fails { js.Throw } { split_text(mut rt, this, offset)? }

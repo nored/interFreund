@@ -112,6 +112,31 @@ canvases, 240 replacements of paired video and audio elements, 32 styles
 and 40 inline frames. They check slot counts and the contents of saved
 objects. These tests do not measure sustained playback or network loads.
 
+## SVG and removeChild
+
+The collector now accepts HTML trees containing inline SVG. It follows
+saved SVG values back to their elements and clears animation clocks and
+alarms when the tree dies. A script can still use the node returned by
+`removeChild`, read it through a mutation record or attach it elsewhere.
+Element, text and comment creation can reuse slots after collection.
+
+An offline ARM64 Linux container ran each page at 96 by 64 pixels with
+256 MiB of memory, no swap and the same two CPU cores. Each timer ran
+200 changes and scheduled the next batch after 10 ms. The SVG page
+replaced a span containing an SVG group, a rectangle and a counter.
+The second page created a span, set its text, appended it and called
+`removeChild`. Each page completed 60,000 changes.
+
+| Page | Peak RSS at b71a39b | Peak RSS after fix | CPU seconds at b71a39b | CPU seconds after fix |
+| --- | ---: | ---: | ---: | ---: |
+| Inline SVG | 120.1 MiB | 22.2 to 23.2 MiB | 3.37 | 0.52 to 0.53 |
+| removeChild | 54.4 MiB | 22.1 to 22.2 MiB | 0.08 | 0.08 to 0.10 |
+
+The ranges cover two runs of the patched renderer. Linux reported process
+CPU time in 10 ms increments. These measurements include startup and
+exclude the compositor. The separate tests in `renderer/markup_tests.blood`
+check DOM slot counts, saved SVG values, observer records and reattachment.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated
@@ -120,10 +145,10 @@ objects. These tests do not measure sustained playback or network loads.
   latest 64 units for matching source, document URL and realm. It skips
   declarations, nested functions, template literals and debugging or
   coverage runs.
-* Delayed reuse covers `innerHTML` in HTML documents after parsing.
-  Foreign markup, isolated script worlds and other DOM removal paths
-  can still retain detached nodes. Scripted frames, navigated frames and
-  frames with outstanding references can retain document records.
+* Delayed reuse covers HTML and inline SVG after parsing. MathML, other
+  namespaces, isolated script worlds and removals during parsing can still
+  retain detached nodes. Scripted frames, navigated frames and frames
+  with outstanding references can retain document records.
 * Sustained operation on a Zero 2 W remains unverified. Board measurements
   need the actual firmware split and kernel command line, memory and CMA
   totals and availability, CPU use, swap activity, restarts and visible

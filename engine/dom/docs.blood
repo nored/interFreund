@@ -356,10 +356,7 @@ pub fn Document.adopt(mut d: Document, n: base.NodeId, owner: base.NodeId) {
 
 /// An `Attr` node on its own.
 pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, prefix: base.Atom, owner: base.NodeId, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
-    let node = Node { kind: .Attribute, name, prefix, ns: space.ns, uri: space.uri, owner }
-    if spare.is_none() { return add(mut d, move node) }
-    d.nodes[spare.ix] = move node
-    spare
+    add(mut d, Node { kind: .Attribute, name, prefix, ns: space.ns, uri: space.uri, owner }, spare)
 }
 
 /// Something no other change shows, such as `:defined`, is different: styles must be done again.

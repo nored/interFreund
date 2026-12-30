@@ -66,6 +66,8 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     // What loads or plays will fire events, whoever still knows of it.
     h.view.images.for_each { n, use => if use.ix < h.images.len() && h.images[use.ix].state is .Loading { a.pin(d, base.NodeId { ix: n }) } }
     for r in h.view.scripts.resources { a.pin(d, r.0) }
+    for n in h.view.scripts.drawings { a.pin(d, n) }
+    for n in h.view.scripts.timed { a.pin(d, n) }
     h.view.scripts.images.for_each { _, nodes => { for n in nodes { a.pin(d, n) } } }
     for x in h.scheduler.alarms {
         if x.doc == h.at && x.kind is .Details | .ScriptFailure { a.pin(d, base.NodeId { ix: x.handle }) }
@@ -135,8 +137,16 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     pin_arena(mut a, rt, s.intersection_observer_entry) { a, d, x => a.pin(d, x.target) }
     pin_arena(mut a, rt, s.resize_observer) { a, d, x => { for t in x.targets { a.pin(d, t.node) } } }
     pin_arena(mut a, rt, s.resize_observer_entry) { a, d, x => a.pin(d, x.target) }
+    // A saved baseVal or list can still write through to an SVG node
+    // even after its element and animated wrapper become unreachable.
+    pin_arena(mut a, rt, s.dom_rect_read_only) { a, d, x => a.pin(d, x.owner) }
+    pin_arena(mut a, rt, s.svg_angle) { a, d, x => a.pin(d, x.n) }
+    pin_arena(mut a, rt, s.svg_animated_length) { a, d, x => a.pin(d, x.n) }
     pin_arena(mut a, rt, s.svg_animated_rect) { a, d, x => a.pin(d, x.n) }
     pin_arena(mut a, rt, s.svg_animated_string) { a, d, x => a.pin(d, x.n) }
+    pin_arena(mut a, rt, s.svg_length) { a, d, x => a.pin(d, x.n) }
+    pin_arena(mut a, rt, s.svg_length_list) { a, d, x => a.pin(d, x.n) }
+    pin_arena(mut a, rt, s.svg_preserve_aspect_ratio) { a, d, x => a.pin(d, x.n) }
     pin_arena(mut a, rt, s.style_sheet_list) { a, d, x => a.pin(d, x.root) }
     pin_arena(mut a, rt, s.text_track) { a, d, x => a.pin(d, x.owner) }
     pin_arena(mut a, rt, s.text_track_list) { a, d, x => a.pin(d, x.owner) }
@@ -263,7 +273,7 @@ priv fn can_release(h: Host, root: base.NodeId, mut parts: Vec<base.NodeId>) -> 
                 x.flags & (dom.F_TOP | dom.F_FOCUS | dom.F_ACTIVE | dom.F_HOVER) != 0 ||
                 d.selected_sources.contains(n.ix) { return false }
             if x.kind is .Element {
-                if !(x.ns is .Html) || x.name == base.atom.BASE { return false }
+                if !(x.ns is .Html | .Svg) || d.is_element(n, base.atom.BASE) { return false }
                 if x.shadow.is_some() { parts.push(x.shadow) }
                 if x.content.is_some() { parts.push(x.content) }
                 if h.dom.attr_nodes.get_view(n.ix) is .Some(attrs) {
@@ -280,6 +290,12 @@ priv fn clear_markup_state(mut rt: js.Runtime, root: base.NodeId) {
     let n = root
     while n.is_some() {
         let key = html_key(rt.host, n)
+        if rt.host.doc.at(n).ns is .Svg {
+            let _ = rt.host.view.svg_clocks.remove(n.ix)
+            if rt.host.view.scripts.timing.remove(n.ix).is_some() {
+                rt.host.cancel_callback(.Timed, n.ix)
+            }
+        }
         if rt.host.doc.at(n).flags & dom.F_SHADOW_ROOT != 0 { rt.host.doc.shadows -= 1 }
         let _ = rt.host.dom.attr_nodes.remove(n.ix)
         let _ = rt.host.dom.slot_counts.remove(n.ix)

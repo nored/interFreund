@@ -1,5 +1,86 @@
 namespace renderer
 
+test "removed SVG trees release clocks and preserve saved SVG values" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let length, points, view, writes = 0, errors = 0;
+        function batch() {
+            for (let j = 0; j < 20; ++j) {
+                const w = ++writes;
+                box.innerHTML = '<div><svg viewBox="0 0 25 25"><rect width="' + w +
+                    '"/><polygon points="2,3 4,5 6,7"/><animate begin="60s" dur="1s"/></svg></div>';
+                const svg = box.firstChild.firstChild;
+                if (svg.animationsPaused() || svg.firstChild.width.baseVal.value !== w) ++errors;
+                if (w % 3) svg.pauseAnimations();
+                if (w === 1) length = svg.firstChild.width.baseVal;
+                if (w === 2) points = svg.children[1].points;
+                if (w === 3) view = svg.viewBox.baseVal;
+            }
+        }
+        """)?
+    for _i in 0..25 {
+        let _ = p.evaluate("batch()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && length.value === 1 && points.getItem(0).x === 2 && view.width === 25")? == "true"
+    assert p.evaluate("""
+        length.value = 42;
+        view.width = 77;
+        const last = box.firstChild.firstChild;
+        last.firstChild.width.baseVal.value === 500 && last.viewBox.baseVal.width === 25
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 400
+    let _ = p.evaluate("length = points = view = null; box.innerHTML = ''")?
+    p.collect_garbage(p.top)
+    let _ = p.evaluate("box.innerHTML = '<svg><rect width=\"5\"/></svg>'")?
+    assert p.step_time(62_000_000_000)
+    assert p.evaluate("!box.firstChild.animationsPaused() && box.firstChild.firstChild.width.baseVal.value === 5")? == "true"
+}
+
+test "removeChild preserves returned nodes and observer records until release" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let saved, record, writes = 0, errors = 0, removed = 0;
+        const observer = new MutationObserver(records => {
+            for (const r of records) {
+                if (!r.removedNodes.length) continue;
+                if (r.removedNodes[0].textContent !== String(++removed)) ++errors;
+                if (removed === 2) record = r;
+            }
+        });
+        observer.observe(box,{childList:true});
+        function batch() {
+            for (let j = 0; j < 20; ++j) {
+                const n = document.createElement('span');
+                n.appendChild(document.createTextNode(String(++writes)));
+                n.appendChild(document.createComment('test'));
+                box.appendChild(n);
+                const old = box.removeChild(n);
+                if (old !== n || old.isConnected) ++errors;
+                if (writes === 1) saved = old;
+            }
+        }
+        """)?
+    for _i in 0..30 {
+        let _ = p.evaluate("batch()")?
+        assert p.step_time(10_000_000)
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && removed === 600 && saved.textContent === '1' && record.removedNodes[0].textContent === '2'")? == "true"
+    assert p.host.doc.nodes.len() < 200
+    let _ = p.evaluate("observer.disconnect(); box.appendChild(saved); saved = record = null")?
+    p.collect_garbage(p.top)
+    assert p.evaluate("box.firstChild.textContent === '1' && box.firstChild.lastChild.data === 'test'")? == "true"
+}
+
 test "repeated innerHTML writes with changing structure keep a bounded node count" {
     let p = frame_page("<body><div></div><div></div></body>")
     defer p.close()

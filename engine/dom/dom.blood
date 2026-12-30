@@ -192,7 +192,13 @@ pub fn Document.new() -> Document {
 @inline
 pub fn Document.at(d: Document, n: base.NodeId) -> view Node { d.nodes[n.ix] }
 
-priv fn add(mut d: Document, move n: Node) -> base.NodeId {
+/// Script factories can supply a slot cleared by release_trees. Parsers
+/// append in order because their temporary nodes form a contiguous suffix.
+priv fn add(mut d: Document, move n: Node, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    if spare.is_some() {
+        d.nodes[spare.ix] = move n
+        return spare
+    }
     let id = base.NodeId { ix: d.nodes.len().to_u32() }
     d.nodes.push(move n)
     id
@@ -204,22 +210,23 @@ pub fn Document.create_element(mut d: Document, name: str) -> base.NodeId {
     d.create_element_ns(a, .Html)
 }
 
-pub fn Document.create_element_ns(mut d: Document, name: base.Atom, ns: Ns) -> base.NodeId {
-    let id = add(mut d, Node { kind: .Element, ns, name })
+pub fn Document.create_element_ns(mut d: Document, name: base.Atom, ns: Ns,
+    spare: base.NodeId = base.NO_NODE, content: base.NodeId = base.NO_NODE) -> base.NodeId {
+    let id = add(mut d, Node { kind: .Element, ns, name }, spare)
     if ns is .Html && name == base.atom.SELECTEDCONTENT { d.has_selected_content = true }
     if ns is .Html && name == base.atom.TEMPLATE {
-        let c = add(mut d, Node { kind: .Fragment, host: id })
+        let c = add(mut d, Node { kind: .Fragment, host: id }, content)
         d.nodes[id.ix].content = c
     }
     id
 }
 
-pub fn Document.create_text(mut d: Document, text: str) -> base.NodeId {
-    add(mut d, Node { kind: .Text, text: base.own(text) })
+pub fn Document.create_text(mut d: Document, text: str, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    add(mut d, Node { kind: .Text, text: base.own(text) }, spare)
 }
 
-pub fn Document.create_comment(mut d: Document, text: str) -> base.NodeId {
-    add(mut d, Node { kind: .Comment, text: base.own(text) })
+pub fn Document.create_comment(mut d: Document, text: str, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    add(mut d, Node { kind: .Comment, text: base.own(text) }, spare)
 }
 
 pub fn Document.create_fragment(mut d: Document) -> base.NodeId { add(mut d, Node { kind: .Fragment }) }

@@ -31,7 +31,9 @@ pub fn NonElementParentNode_get_element_by_id(d: dom.Document, this: base.NodeId
 
 /// "Create an element" as `createElement` does, for a name that is right already.
 pub fn make_element(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, ns: dom.Namespace, prefix: base.Atom) -> base.NodeId {
-    let n = rt.host.doc.create_element_ns(name, ns.ns)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let content = if ns.ns is .Html && name == base.atom.TEMPLATE { rt.host.dom.reclaimed.pop() ?? base.NO_NODE } else { base.NO_NODE }
+    let n = rt.host.doc.create_element_ns(name, ns.ns, spare, content)
     if owner != dom.PAGE { rt.host.doc.adopt(n, owner) }
     if prefix != base.NO_ATOM { rt.host.doc.nodes[n.ix].prefix = prefix }
     if ns.uri != base.NO_ATOM { rt.host.doc.nodes[n.ix].uri = ns.uri }
@@ -65,7 +67,10 @@ priv fn owned_by(mut rt: js.Runtime, n: base.NodeId, owner: base.NodeId) -> base
 
 pub fn Document_create_document_fragment(mut rt: js.Runtime, this: base.NodeId) -> base.NodeId { let n = rt.host.doc.create_fragment(); owned_by(mut rt, n, this) }
 pub fn Document_create_text_node(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId { new_text(mut rt, data, this) }
-pub fn Document_create_comment(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId { let n = rt.host.doc.create_comment(data); owned_by(mut rt, n, this) }
+pub fn Document_create_comment(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId {
+    let n = Comment_new(mut rt, data)
+    owned_by(mut rt, n, this)
+}
 
 pub fn Document_create_cdata_section(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId fails { js.Throw } {
     if rt.host.doc.is_html(this) { fail dom_error(mut rt, "NotSupportedError", "HTML documents have no CDATA sections") }

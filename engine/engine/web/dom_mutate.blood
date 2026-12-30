@@ -113,7 +113,8 @@ pub fn insert_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, b
         insert_all(mut rt, parent, list, before, true)
         return
     }
-    if rt.host.doc.nodes[node.ix].parent.is_some() { remove_node(mut rt, node) }
+    // A move records the removal, but the node already has a destination.
+    if rt.host.doc.nodes[node.ix].parent.is_some() { take_out(mut rt, node, true) }
     insert_all(mut rt, parent, [node], before, true)
 }
 
@@ -193,8 +194,25 @@ priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId) {
     run_inserted(mut rt, from)
 }
 
+/// Removal can return the child to script or leave it in an observer
+/// record. Only a later full collection may recycle its slot.
+priv fn retire_removed(mut rt: js.Runtime, nodes: [base.NodeId]) {
+    if nodes.is_empty() || !collectable_document(rt) { return }
+    let before = rt.host.dom.retired.len()
+    for n in nodes {
+        let x: view dom.Node = rt.host.doc.at(n)
+        if x.parent.is_none() && x.host.is_none() && (x.owner == dom.PAGE || rt.host.doc.is_template_owner(x.owner)) {
+            rt.host.dom.retired.push(n)
+        }
+    }
+    if rt.host.dom.retired.len() / 256 > before / 256 { rt.want_gc() }
+}
+
 /// "Remove": take `n` out of its parent, which it has.
-pub fn remove_node(mut rt: js.Runtime, n: base.NodeId) { take_out(mut rt, n, true) }
+pub fn remove_node(mut rt: js.Runtime, n: base.NodeId) {
+    take_out(mut rt, n, true)
+    retire_removed(mut rt, [n])
+}
 
 /// A removed modal must not keep the top layer alive if it is later reinserted.
 priv fn clear_detached_modals(mut h: Host) {
@@ -252,6 +270,7 @@ pub fn replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId) {
     let _ = blur_replaced_children(mut rt, parent)
     let gone = remove_children(mut rt, parent)
     finish_replace_all(mut rt, parent, node, gone)
+    retire_removed(mut rt, gone)
 }
 
 priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, gone: Vec<base.NodeId>) {
@@ -263,7 +282,7 @@ priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.N
     }
     if node.is_some() && !(rt.host.doc.nodes[node.ix].kind is .Fragment) {
         // One that was a child here has gone with the others.
-        if rt.host.doc.at(node).parent.is_some() { remove_node(mut rt, node) }
+        if rt.host.doc.at(node).parent.is_some() { take_out(mut rt, node, true) }
         added = [node]
     }
     if !added.is_empty() { insert_all(mut rt, parent, added, base.NO_NODE, false) } else if !gone.is_empty() { children_changed(mut rt, parent) }
@@ -306,6 +325,7 @@ pub fn replace_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, 
         prev = rt.host.doc.at(child).prev
         gone.push(child)
         take_out(mut rt, child, false)
+        retire_removed(mut rt, gone)
     } else if rt.host.doc.at(child).parent.is_some() {
         // The incoming node's blur handler moved the outgoing child.
         remove_node(mut rt, child)
@@ -322,7 +342,7 @@ pub fn replace_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, 
     }
     // A blur handler may insert an otherwise detached incoming node. Remove
     // it through the normal path before insertion so observers see both records.
-    if rt.host.doc.at(node).parent.is_some() { remove_node(mut rt, node) }
+    if rt.host.doc.at(node).parent.is_some() { take_out(mut rt, node, true) }
     let added: Vec<base.NodeId> = []
     if rt.host.doc.nodes[node.ix].kind is .Fragment {
         added = took_children(mut rt, node)
