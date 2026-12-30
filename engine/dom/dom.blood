@@ -229,11 +229,13 @@ pub fn Document.create_comment(mut d: Document, text: str, spare: base.NodeId = 
     add(mut d, Node { kind: .Comment, text: base.own(text) }, spare)
 }
 
-pub fn Document.create_fragment(mut d: Document) -> base.NodeId { add(mut d, Node { kind: .Fragment }) }
+pub fn Document.create_fragment(mut d: Document, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    add(mut d, Node { kind: .Fragment }, spare)
+}
 
-pub fn Document.create_doctype(mut d: Document, name: str, public_id: str, system_id: str) -> base.NodeId {
+pub fn Document.create_doctype(mut d: Document, name: str, public_id: str, system_id: str, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
     let a = d.atoms.intern(name)
-    add(mut d, Node { kind: .Doctype, name: a, text: "$public_id\0$system_id" })
+    add(mut d, Node { kind: .Doctype, name: a, text: "$public_id\0$system_id" }, spare)
 }
 
 /// True when `a` is `n` or one of its ancestors.

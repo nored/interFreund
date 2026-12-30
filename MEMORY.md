@@ -137,6 +137,70 @@ CPU time in 10 ms increments. These measurements include startup and
 exclude the compositor. The separate tests in `renderer/markup_tests.blood`
 check DOM slot counts, saved SVG values, observer records and reattachment.
 
+## MathML, XML and custom namespaces
+
+The collector now follows parent, host and owner document links in every
+namespace. It tracks removals during parsing and waits until parsing
+finishes before reusing the slots. A reference in any script world keeps
+the tree alive. The same rules cover trees a script creates and discards
+without attaching them to a page.
+
+The tests in `renderer/namespace_tests.blood` cover MathML mixed with
+HTML and SVG, XML, XMLNS, XLink, custom namespaces and unqualified names.
+They check saved nodes, attributes, document identity and template
+contents after collection. A timer test checks that 10,000 calls to
+`replaceChildren` use fewer than 2,000 DOM slots without a forced
+collection. The method previously skipped the request for collection.
+
+### ARM64 Linux measurements
+
+The Mac Pro ran four offline pages in turn in a 256 MiB container with
+two CPUs and no swap. Each timer made 50 changes and scheduled the next
+batch after 10 ms. The renderer used a 96 by 64 pixel viewport. Each
+page kept the first node, checked the new value after each update and
+verified that the first node was detached and still held its original
+text at the end. Chromium 156 reported the same final values and success
+status on all four pages. The comparison covered DOM behaviour only.
+
+| Page | Peak renderer RSS in 60,000 updates | Process CPU seconds |
+| --- | ---: | ---: |
+| MathML via `innerHTML` | 23.7 MiB | 2.54 |
+| Custom element and attribute namespaces via `replaceChildren` | 22.5 MiB | 0.80 |
+| XML parsing, import and deep cloning | 23.0 MiB | 4.43 |
+| MathML adopted from parsed HTML templates | 23.0 MiB | 4.77 |
+
+Before the scheduling fix the custom namespace case reached 69.8 MiB.
+For a longer test, four renderers ran concurrently in one container with
+the same limits. The driver sampled resident memory once per second.
+The table shows the first sample after each milestone. All four pages
+passed their checks. Linux reported zero swap use and no OOM events.
+
+| Page | RSS after 300,000 updates | RSS after 600,000 updates | Elapsed seconds |
+| --- | ---: | ---: | ---: |
+| MathML | 24,352 KiB | 24,340 KiB | 150 |
+| Custom namespaces | 23,412 KiB | 23,400 KiB | 131 |
+| XML import and cloning | 23,544 KiB | 23,572 KiB | 166 |
+| HTML template adoption | 23,624 KiB | 23,664 KiB | 167 |
+
+Another page replaced 6,000 custom elements with closed shadow roots,
+canvases, videos and styles, plus 60 inline frames. The observer saw
+all 6,000 changes. Saved nodes, pixels and style rules retained their
+values. Peak renderer RSS was 26.8 MiB.
+
+### Display and recovery checks
+
+With headless Weston at 1920 × 1080, the container reached 94.9 MiB
+during the first MathML session. The renderer used 30.6 MiB at 20 seconds.
+The display process exited with status 1 when the renderer terminated
+and again 57 seconds after a second renderer was suspended. In a separate
+640 × 360 session, the display process retried a failed load without
+restarting. It signalled a live page after the configured URL changed to
+a working offline page.
+
+In four seconds, a page with a timer that only incremented a counter
+produced one initial frame. A page that also changed its visible content
+once produced two frames in the same interval.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated
@@ -145,12 +209,13 @@ check DOM slot counts, saved SVG values, observer records and reattachment.
   latest 64 units for matching source, document URL and realm. It skips
   declarations, nested functions, template literals and debugging or
   coverage runs.
-* Delayed reuse covers HTML and inline SVG after parsing. MathML, other
-  namespaces, isolated script worlds and removals during parsing can still
-  retain detached nodes. Scripted frames, navigated frames and frames
-  with outstanding references can retain document records.
+* The document keeps distinct names and custom namespace URIs in its
+  string table. The namespace tests reuse a fixed set of names and URIs.
+* Debugging and mutation logging can disable slot reuse. Scripted frames,
+  navigated frames and frames with outstanding references can retain
+  document records.
 * Sustained operation on a Zero 2 W remains unverified. Board measurements
   need the actual firmware split and kernel command line, memory and CMA
   totals and availability, CPU use, swap activity, restarts and visible
-  errors under load. The local runs excluded the compositor and system
-  services on the board.
+  errors under load. The container runs exclude the board's graphics
+  stack, yBrowser restart service and other system services.

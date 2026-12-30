@@ -46,16 +46,22 @@ pub fn copy_room(mut rt: js.Runtime, n: base.NodeId) fails { js.Throw } {
 
 /// "Fragment parsing": `text` as it would be inside `context`, in a fragment of the same document.
 /// With `quiet` its drawings and details tell nobody: it still has to be cleaned.
-priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false, recycle: bool = false) -> base.NodeId fails { js.Throw } {
+priv fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false, inner: bool = false) -> base.NodeId fails { js.Throw } {
     let doc = doc_of(rt.host.doc, context)
     let made = rt.host.doc.nodes.len()
     markup_room(mut rt, text)?
     if rt.host.doc.is_html(doc) {
         let f = html.parse_fragment_with(mut rt.host.doc, context, text, html.Options { scripting: markup_scripting(rt), shadow_roots: shadows })
         let packed: Vec<base.NodeId> = []
-        if recycle && movable_fragment(rt.host.doc, made, f, false) {
+        if !rt.host.dom.reclaimed.is_empty() && collectable_document(rt) && movable_fragment(rt.host.doc, made, f, false) {
             packed = rt.host.doc.pack_fragment(made, f, mut rt.host.dom.reclaimed, true)
             f = packed[packed.len() - 1]
+        }
+        // innerHTML can still take the private path and discard the
+        // parser suffix immediately. Other callers use normal insertion.
+        if !inner {
+            if packed.is_empty() { retire_scratch(mut rt, made, f) }
+            retire_removed(mut rt, [f])
         }
         let registry = if rt.host.doc.is_element(context, base.atom.TEMPLATE) { NO_SLOT } else { registry_of(rt.host, context) }
         if registry != 0 { scope_fragment(mut rt.host, f, registry) }
@@ -102,10 +108,14 @@ priv fn parse_xml_fragment(mut rt: js.Runtime, context: base.NodeId, text: str) 
     source.push(text)
     source.push("</r>")
     let parsed = html.parse_xml_checked(source) catch { html.XmlError { .. } => { fail dom_error(mut rt, "SyntaxError", "The markup is not well-formed") } }
-    let f = rt.host.doc.create_fragment()
+    let owner = doc_of(rt.host.doc, context)
+    let f = Document_create_document_fragment(mut rt, owner)
     let c = parsed.nodes[Document_document_element(parsed, parsed.root).ix].first
     while c.is_some() {
         let x = rt.host.doc.graft(parsed, c)
+        let packed = rt.host.doc.pack_copy(x, mut rt.host.dom.reclaimed)
+        if !packed.is_empty() { x = packed[0] }
+        rt.host.doc.adopt(x, owner)
         rt.host.doc.append(f, x)
         c = parsed.nodes[c.ix].next
     }
@@ -120,26 +130,24 @@ priv fn content_target(d: dom.Document, n: base.NodeId) -> base.NodeId {
     if c.is_some() { c } else { n }
 }
 
+priv fn retire_scratch(mut rt: js.Runtime, first: u64, f: base.NodeId) {
+    let scratch = base.NodeId { ix: first.to_u32() }
+    if f.is_some() && f.ix > first && rt.host.doc.is_element(scratch, base.atom.HTML) &&
+        rt.host.doc.at(scratch).first.is_none() { retire_removed(mut rt, [scratch]) }
+}
+
 pub fn set_inner_html(mut rt: js.Runtime, n: base.NodeId, text: str, shadows: bool) fails { js.Throw } {
     let target = content_target(rt.host.doc, n)
     let first = rt.host.doc.nodes.len()
-    let track = collectable_document(rt) && rt.host.doc.at(n).owner == dom.PAGE
-    let recycle = track && !rt.host.dom.reclaimed.is_empty()
-    let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows, false, false, recycle)? }
-    if !recycle && rt.host.dom.retired.is_empty() && !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
-    if !track { replace_all(mut rt, target, f); return }
-    // The parser's synthetic HTML root is absent when packing succeeded.
-    let scratch = base.NodeId { ix: first.to_u32() }
-    let has_root = f.is_some() && f.ix > first && rt.host.doc.is_element(scratch, base.atom.HTML) &&
-        rt.host.doc.at(scratch).parent.is_none() && rt.host.doc.at(scratch).first.is_none()
-    let _ = blur_replaced_children(mut rt, target)
-    let gone = remove_children(mut rt, target)
-    finish_replace_all(mut rt, target, f, gone)
-    let before = rt.host.dom.retired.len()
-    if has_root { rt.host.dom.retired.push(scratch) }
-    if f.is_some() { rt.host.dom.retired.push(f) }
-    rt.host.dom.retired.append_move(move gone)
-    if rt.host.dom.retired.len() / 256 > before / 256 || rt.host.doc.nodes.len() / 512 > first / 512 { rt.want_gc() }
+    let private = rt.host.dom.reclaimed.is_empty() && rt.host.doc.at(n).owner == dom.PAGE
+    let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows, false, false, true)? }
+    if private && rt.host.dom.retired.is_empty() && !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
+    if f.is_some() && rt.host.doc.is_html(doc_of(rt.host.doc, n)) {
+        retire_scratch(mut rt, first, f)
+        retire_removed(mut rt, [f])
+    }
+    replace_all(mut rt, target, f)
+    if track_removals(rt) && rt.host.doc.nodes.len() / 512 > first / 512 { rt.want_gc() }
 }
 
 /// Restrict reuse to ordinary HTML content with no control state, resource
@@ -170,7 +178,7 @@ priv fn movable_fragment(d: dom.Document, first: u64, f: base.NodeId, passive: b
     for i in first + 1..f.ix.to_u64() {
         let x: view dom.Node = d.nodes[i]
         let parent = if x.host.is_some() { x.host } else { x.parent }
-        if parent.ix <= first || parent.ix > f.ix || d.parser_forms.contains(i.to_u32()) ||
+        if parent.ix <= first || parent.ix > f.ix ||
             d.script_node.ix == i || (passive && !passive_node(d, i.to_u32())) { return false }
     }
     true
@@ -201,7 +209,7 @@ priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.No
 
 priv fn reuse_markup(mut rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {
     if !reusable_children(rt, n, first, f) { return false }
-    let gone = remove_children(mut rt, n)
+    let gone = remove_children(mut rt, n, true)
     rt.host.doc.release_trees(gone, mut rt.host.dom.markup_slots)
     let added = rt.host.doc.pack_fragment(first, f, mut rt.host.dom.markup_slots, false)
     if !added.is_empty() { insert_all(mut rt, n, added, base.NO_NODE, false) }
@@ -224,7 +232,9 @@ pub fn ShadowRoot_get_html(rt: js.Runtime, this: base.NodeId, o: GetHTMLOptions)
 
 /// A `<body>` to parse in when there is no better context.
 priv fn body_context(mut rt: js.Runtime, owner: base.NodeId) -> base.NodeId {
-    make_element(mut rt, owner, base.atom.BODY, dom.Namespace { ns: .Html }, base.NO_ATOM)
+    let n = make_element(mut rt, owner, base.atom.BODY, dom.Namespace { ns: .Html }, base.NO_ATOM)
+    retire_removed(mut rt, [n])
+    n
 }
 
 pub fn Element_set_outer_html(mut rt: js.Runtime, this: base.NodeId, v: str) fails { js.Throw } {
@@ -262,7 +272,8 @@ pub fn DOMParser_new(mut rt: js.Runtime) -> Handle { add_dom_parser(mut rt, DOMP
 /// Parse an HTML document beside the page's own. The parser builds under `Document.root`, so that
 /// is lent to the new document for a while.
 pub fn parse_html_document(mut rt: js.Runtime, text: str, options: html.Options) -> base.NodeId {
-    let doc = rt.host.doc.create_document(dom.DocInfo { url: rt.host.doc.url.clone() }, 0)
+    let info = dom.DocInfo { url: rt.host.doc.url.clone() }
+    let doc = script_document(mut rt, move info, 0)
     parse_into(mut rt, doc, text, options)
     doc
 }
@@ -273,6 +284,9 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
     let quirks = rt.host.doc.quirks
     let logging = rt.host.doc.log_mutations
     let version = rt.host.doc.version
+    let script = rt.host.doc.script_node
+    let row = rt.host.doc.script_row
+    let column = rt.host.doc.script_column
     rt.host.doc.root = doc
     rt.host.doc.quirks = .No
     rt.host.doc.log_mutations = false
@@ -281,8 +295,10 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
     p.feed_text(mut rt.host.doc, text)
     p.finish()
     while !(p.run(mut rt.host.doc) is .Done) {}
-    // Its handlers never run, but a script can listen.
-    let _ = markup_made(mut rt.host, made)
+    rt.host.doc.script_node = script
+    rt.host.doc.script_row = row
+    rt.host.doc.script_column = column
+    let packed = rt.host.doc.pack_document(doc, made, mut rt.host.dom.reclaimed)
     if rt.host.doc.more.get_cloned(doc.ix) is .Some(i) {
         let info = i.clone()
         info.quirks = rt.host.doc.quirks
@@ -299,16 +315,20 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
         rt.host.doc.adopt(c, doc)
         c = rt.host.doc.nodes[c.ix].next
     }
+    let _ = inspect_markup(mut rt.host, made, packed)
 }
 
 pub fn DOMParser_parse_from_string(mut rt: js.Runtime, this: Handle, text: str, kind: DOMParserSupportedType) -> base.NodeId {
     let content_type = base.own(kind.text())
     if content_type == "text/html" { return parse_html_document(mut rt, text, html.Options { shadow_roots: false }) }
     let parsed = html.parse_xml(text)
-    let doc = rt.host.doc.create_document(dom.DocInfo { url: rt.host.doc.url.clone(), content_type: move content_type }, dom.F_XML | dom.F_XML_DOCUMENT)
+    let info = dom.DocInfo { url: rt.host.doc.url.clone(), content_type: move content_type }
+    let doc = script_document(mut rt, move info, dom.F_XML | dom.F_XML_DOCUMENT)
     let c = parsed.nodes[parsed.root.ix].first
     while c.is_some() {
         let x = rt.host.doc.graft(parsed, c)
+        let packed = rt.host.doc.pack_copy(x, mut rt.host.dom.reclaimed)
+        if !packed.is_empty() { x = packed[0] }
         rt.host.doc.adopt(x, doc)
         rt.host.doc.append(doc, x)
         c = parsed.nodes[c.ix].next

@@ -49,9 +49,6 @@ priv fn write_markup(mut rt: js.Runtime, this: base.NodeId, name: str, text: str
 
 /// Empty `doc`, which has no window, and parse `text` into it.
 priv fn fill_document(mut rt: js.Runtime, doc: base.NodeId, text: str) {
-    while rt.host.doc.nodes[doc.ix].first.is_some() {
-        let n = rt.host.doc.nodes[doc.ix].first
-        rt.host.doc.remove(n)
-    }
+    let _ = remove_children(mut rt, doc)
     if !text.is_empty() { parse_into(mut rt, doc, text, html.Options { shadow_roots: false }) }
 }

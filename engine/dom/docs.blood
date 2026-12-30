@@ -37,8 +37,8 @@ pub const F_CUSTOM_UNKNOWN: u32 = 0x20_0000
 pub const F_WATCHED: u32 = 0x4_0000
 
 /// A new document node beside the page's own.
-pub fn Document.create_document(mut d: Document, move info: DocInfo, flags: u32) -> base.NodeId {
-    let id = add(mut d, Node { kind: .Document, flags })
+pub fn Document.create_document(mut d: Document, move info: DocInfo, flags: u32, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    let id = add(mut d, Node { kind: .Document, flags }, spare)
     d.nodes[id.ix].owner = id
     d.more.insert(id.ix, move info)
     id
@@ -392,7 +392,8 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
 /// Remap a link within the parser's temporary suffix. When the fragment
 /// is discarded, its children become detached roots for insertion.
 priv fn packed_link(link: base.NodeId, first: u64, slots: [base.NodeId]) -> base.NodeId {
-    if link.is_none() { return base.NO_NODE }
+    // The parent of a parsed document's top-level children stays put.
+    if link.is_none() || link.ix < first { return link }
     let offset = link.ix.to_u64() - first
     if offset == slots.len() { base.NO_NODE } else { slots[offset] }
 }
@@ -438,8 +439,43 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
         added.push(packed_link(child, first, slots))
         child = d.at(child).next
     }
+    move_nodes(mut d, first, slots)
+    d.nodes.truncate(keep)
+    if keep_fragment { slots } else { added }
+}
+
+/// A clone or graft forms a complete detached tree at the end of the
+/// arena. Move it before any script or browser index sees its node ids.
+pub fn Document.pack_copy(mut d: Document, root: base.NodeId, mut free: Vec<base.NodeId>) -> Vec<base.NodeId> {
+    let first = root.ix.to_u64()
+    let count = d.nodes.len() - first
+    if free.len() < count { return [] }
+    let slots: Vec<base.NodeId> = Vec.with_capacity(count)
+    for _i in 0..count { slots.push(free.pop() ?? base.NO_NODE) }
+    move_nodes(mut d, first, slots)
+    d.nodes.truncate(first)
+    slots
+}
+
+/// A script parsed a complete, previously empty document. Unlike a
+/// fragment, the document itself already has a stable identity.
+pub fn Document.pack_document(mut d: Document, doc: base.NodeId, first: u64, mut free: Vec<base.NodeId>) -> Vec<base.NodeId> {
+    if first >= d.nodes.len() || free.len() < d.nodes.len() - first { return [] }
+    let slots = d.pack_copy(base.NodeId { ix: first.to_u32() }, mut free)
+    d.nodes[doc.ix].first = packed_link(d.nodes[doc.ix].first, first, slots)
+    d.nodes[doc.ix].last = packed_link(d.nodes[doc.ix].last, first, slots)
+    slots
+}
+
+priv fn move_nodes(mut d: Document, first: u64, slots: [base.NodeId]) {
     for i in 0..slots.len() {
         let source = base.NodeId { ix: (first + i).to_u32() }
+        if !d.parser_forms.is_empty() && d.parser_forms.remove(source.ix) is .Some(form) {
+            d.parser_forms.insert(slots[i].ix, packed_link(form, first, slots))
+        }
+        if !d.selected_sources.is_empty() && d.selected_sources.remove(source.ix) is .Some(option) {
+            d.selected_sources.insert(slots[i].ix, packed_link(option, first, slots))
+        }
         let id = d.at(source).id
         reindex_id(mut d, source, base.NO_ATOM)
         let node = std.mem.replace(mut d.nodes[source.ix], Node { kind: .Text })
@@ -459,8 +495,6 @@ pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId
         d.nodes[slots[i].ix] = move node
         reindex_id(mut d, slots[i], id)
     }
-    d.nodes.truncate(keep)
-    if keep_fragment { slots } else { added }
 }
 
 test "ids are found in tree order, only in their own tree" {

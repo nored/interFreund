@@ -314,7 +314,7 @@ pub fn HTMLElement_outer_text(mut rt: js.Runtime, this: base.NodeId) -> str { in
 
 /// Text with a `<br>` for every line break.
 priv fn rendered_fragment(mut rt: js.Runtime, s: str, owner: base.NodeId) -> base.NodeId {
-    let f = rt.host.doc.create_fragment()
+    let f = DocumentFragment_new(mut rt)
     rt.host.doc.nodes[f.ix].owner = owner
     let first = true
     for line in s.replace("\r\n", "\n").replace("\r", "\n").split("\n") {

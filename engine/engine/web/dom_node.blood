@@ -73,7 +73,8 @@ priv fn inert_document(mut rt: js.Runtime, owner: base.NodeId) -> base.NodeId {
     let html = rt.host.doc.is_html(owner)
     let flags: u32 = if html { 0 } else { dom.F_XML }
     let info = dom.DocInfo { template_owner: true, content_type: if html { "text/html" } else { "application/xml" } }
-    let doc = rt.host.doc.create_document(move info, flags)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let doc = rt.host.doc.create_document(move info, flags, spare)
     rt.host.dom.inert.insert(owner.ix, doc)
     doc
 }
@@ -218,13 +219,17 @@ priv fn clone_using(mut rt: js.Runtime, n: base.NodeId, subtree: bool, owner: ba
             let v = attr_node_value(rt.host.doc, n)
             let c = rt.host.doc.clone_one(n, owner)
             rt.host.doc.nodes[c.ix].text = move v
-            return c
+            let packed = rt.host.doc.pack_copy(c, mut rt.host.dom.reclaimed)
+            return if packed.is_empty() { c } else { packed[0] }
         }
         _ => {}
     }
     let c = if subtree { rt.host.doc.clone_tree(n, owner) } else { rt.host.doc.clone_one(n, owner) }
+    let packed = rt.host.doc.pack_copy(c, mut rt.host.dom.reclaimed)
+    if !packed.is_empty() { c = packed[0] }
     html_clone_values(mut rt.host, n, c, subtree)
     if fallback.is_some() || rt.host.doc.nodes[n.ix].flags & dom.F_NULL_REGISTRY != 0 || !rt.host.doc.registries.is_empty() || rt.host.dom.custom.active() || rt.host.doc.is_names.len() > 0 || rt.host.doc.shadows > 0 { cloned_steps(mut rt, n, c, subtree, fallback) }
+    if !packed.is_empty() { let _ = inspect_markup(mut rt.host, 0, packed) }
     c
 }
 
@@ -408,7 +413,7 @@ pub fn Node_remove_child(mut rt: js.Runtime, this: base.NodeId, value: js.Value)
 /// "Convert nodes into a node": text for strings, a fragment when there isn't exactly one.
 priv fn nodes_to_node(mut rt: js.Runtime, list: Vec<NodeOrText>, owner: base.NodeId) -> base.NodeId fails { js.Throw } {
     if list.len() == 1 { return one_node(mut rt, list[0], owner) }
-    let f = rt.host.doc.create_fragment()
+    let f = DocumentFragment_new(mut rt)
     rt.host.doc.nodes[f.ix].owner = owner
     for i in 0..list.len() {
         let n = one_node(mut rt, list[i], owner)
@@ -546,7 +551,12 @@ pub fn Comment_new(mut rt: js.Runtime, data: str) -> base.NodeId {
     let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
     rt.host.doc.create_comment(data, spare)
 }
-pub fn DocumentFragment_new(mut rt: js.Runtime) -> base.NodeId { rt.host.doc.create_fragment() }
+pub fn DocumentFragment_new(mut rt: js.Runtime) -> base.NodeId {
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let f = rt.host.doc.create_fragment(spare)
+    retire_removed(mut rt, [f])
+    f
+}
 
 pub fn Text_split_text(mut rt: js.Runtime, this: base.NodeId, offset: u32) -> base.NodeId fails { js.Throw } { split_text(mut rt, this, offset)? }
 
@@ -555,7 +565,8 @@ pub fn split_text(mut rt: js.Runtime, n: base.NodeId, offset: u32) -> base.NodeI
     if offset > len { fail dom_error(mut rt, "IndexSizeError", "The offset $offset is larger than the length $len") }
     let rest = units_slice(rt.host.doc.nodes[n.ix].text, offset, len)
     let owner = rt.host.doc.nodes[n.ix].owner
-    let made = if rt.host.doc.nodes[n.ix].kind is .CData { rt.host.doc.create_cdata(rest) } else { rt.host.doc.create_text(rest) }
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let made = if rt.host.doc.nodes[n.ix].kind is .CData { rt.host.doc.create_cdata(rest, spare) } else { rt.host.doc.create_text(rest, spare) }
     rt.host.doc.nodes[made.ix].owner = owner
     let parent = rt.host.doc.nodes[n.ix].parent
     if parent.is_some() {

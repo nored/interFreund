@@ -47,13 +47,13 @@ pub fn Document.append_text(mut d: Document, n: base.NodeId, text: str) {
     d.version += 1
 }
 
-pub fn Document.create_pi(mut d: Document, target: str, data: str) -> base.NodeId {
+pub fn Document.create_pi(mut d: Document, target: str, data: str, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
     let a = d.atoms.intern(target)
-    add(mut d, Node { kind: .ProcessingInstruction, name: a, text: base.own(data) })
+    add(mut d, Node { kind: .ProcessingInstruction, name: a, text: base.own(data) }, spare)
 }
 
-pub fn Document.create_cdata(mut d: Document, text: str) -> base.NodeId {
-    add(mut d, Node { kind: .CData, text: base.own(text) })
+pub fn Document.create_cdata(mut d: Document, text: str, spare: base.NodeId = base.NO_NODE) -> base.NodeId {
+    add(mut d, Node { kind: .CData, text: base.own(text) }, spare)
 }
 
 /// Give `host` a shadow root with these `F_SHADOW_*` flags. The caller has checked that it may

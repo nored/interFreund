@@ -7,8 +7,15 @@ priv fn info_of(d: dom.Document, doc: base.NodeId) -> dom.DocInfo {
     d.more.get_cloned(doc.ix) ?? dom.DocInfo {}
 }
 
+priv fn script_document(mut rt: js.Runtime, move info: dom.DocInfo, flags: u32) -> base.NodeId {
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let doc = rt.host.doc.create_document(move info, flags, spare)
+    retire_removed(mut rt, [doc])
+    doc
+}
+
 pub fn Document_new(mut rt: js.Runtime) -> base.NodeId {
-    rt.host.doc.create_document(dom.DocInfo { content_type: "application/xml" }, dom.F_XML)
+    script_document(mut rt, dom.DocInfo { content_type: "application/xml" }, dom.F_XML)
 }
 pub fn Document_url(d: dom.Document, this: base.NodeId) -> str { info_of(d, this).url }
 pub fn Document_document_uri(d: dom.Document, this: base.NodeId) -> str { info_of(d, this).url }
@@ -65,7 +72,10 @@ priv fn owned_by(mut rt: js.Runtime, n: base.NodeId, owner: base.NodeId) -> base
     n
 }
 
-pub fn Document_create_document_fragment(mut rt: js.Runtime, this: base.NodeId) -> base.NodeId { let n = rt.host.doc.create_fragment(); owned_by(mut rt, n, this) }
+pub fn Document_create_document_fragment(mut rt: js.Runtime, this: base.NodeId) -> base.NodeId {
+    let n = DocumentFragment_new(mut rt)
+    owned_by(mut rt, n, this)
+}
 pub fn Document_create_text_node(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId { new_text(mut rt, data, this) }
 pub fn Document_create_comment(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId {
     let n = Comment_new(mut rt, data)
@@ -75,13 +85,15 @@ pub fn Document_create_comment(mut rt: js.Runtime, this: base.NodeId, data: str)
 pub fn Document_create_cdata_section(mut rt: js.Runtime, this: base.NodeId, data: str) -> base.NodeId fails { js.Throw } {
     if rt.host.doc.is_html(this) { fail dom_error(mut rt, "NotSupportedError", "HTML documents have no CDATA sections") }
     if data.contains("]]>") { fail dom_error(mut rt, "InvalidCharacterError", "The data contains ']]>'") }
-    let n = rt.host.doc.create_cdata(data)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let n = rt.host.doc.create_cdata(data, spare)
     owned_by(mut rt, n, this)
 }
 
 priv fn make_pi(mut rt: js.Runtime, target: str, data: str, owner: base.NodeId) -> base.NodeId fails { js.Throw } {
     if !valid_xml_name(target) || data.contains("?>") { fail dom_error(mut rt, "InvalidCharacterError", "Not a valid processing instruction") }
-    let n = rt.host.doc.create_pi(target, data)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let n = rt.host.doc.create_pi(target, data, spare)
     owned_by(mut rt, n, owner)
 }
 pub fn Document_create_processing_instruction(mut rt: js.Runtime, this: base.NodeId, target: str, data: str) -> base.NodeId fails { js.Throw } { make_pi(mut rt, target, data, this)? }
@@ -107,7 +119,8 @@ pub fn valid_xml_name(s: str) -> bool {
 }
 
 priv fn make_attr(mut rt: js.Runtime, owner: base.NodeId, name: base.Atom, ns: dom.Namespace, prefix: base.Atom) -> base.NodeId {
-    rt.host.doc.create_attr(name, ns, prefix, owner)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    rt.host.doc.create_attr(name, ns, prefix, owner, spare)
 }
 pub fn Document_create_attribute(mut rt: js.Runtime, this: base.NodeId, name: str) -> base.NodeId fails { js.Throw } {
     if !valid_attribute_name(name) { fail dom_error(mut rt, "InvalidCharacterError", "'$name' is not a valid attribute name") }
@@ -157,7 +170,7 @@ priv fn clone_document(mut rt: js.Runtime, n: base.NodeId, subtree: bool) -> bas
     let kept = rt.host.doc.nodes[n.ix].flags & (dom.F_XML | dom.F_XML_DOCUMENT)
     let info = info_of(rt.host.doc, n)
     info.template_owner = false
-    let c = rt.host.doc.create_document(move info, kept)
+    let c = script_document(mut rt, move info, kept)
     if !subtree { return c }
     let at = rt.host.doc.nodes[n.ix].first
     while at.is_some() {
@@ -178,7 +191,8 @@ pub fn DOMImplementation_has_feature(this: Handle) -> bool { true }
 pub fn DOMImplementation_create_document_type(mut rt: js.Runtime, this: Handle, name: str, public_id: str, system_id: str) -> base.NodeId fails { js.Throw } {
     if !valid_doctype_name(name) { fail dom_error(mut rt, "InvalidCharacterError", "'$name' is not a valid doctype name") }
     let owner = rt.host.slots.dom_implementation.at[this.ix].of
-    let n = rt.host.doc.create_doctype(name, public_id, system_id)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let n = rt.host.doc.create_doctype(name, public_id, system_id, spare)
     owned_by(mut rt, n, owner)
 }
 
@@ -190,15 +204,16 @@ pub fn DOMImplementation_create_document(mut rt: js.Runtime, this: Handle, ns: O
         let q = extract_name(mut rt, .Some(uri.clone()), name, true)?
         top = make_element(mut rt, dom.PAGE, q.name, q.ns, q.prefix)
     }
-    let doc = rt.host.doc.create_document(dom.DocInfo { content_type: move content_type }, dom.F_XML | dom.F_XML_DOCUMENT)
+    let doc = script_document(mut rt, dom.DocInfo { content_type: move content_type }, dom.F_XML | dom.F_XML_DOCUMENT)
     if doctype.is_some() { insert_node(mut rt, doc, doctype, base.NO_NODE) }
     if top.is_some() { insert_node(mut rt, doc, top, base.NO_NODE) }
     doc
 }
 
 pub fn DOMImplementation_create_html_document(mut rt: js.Runtime, this: Handle, title: Option<str>) -> base.NodeId {
-    let doc = rt.host.doc.create_document(dom.DocInfo {}, 0)
-    let t = rt.host.doc.create_doctype("html", "", "")
+    let doc = script_document(mut rt, dom.DocInfo {}, 0)
+    let spare = rt.host.dom.reclaimed.pop() ?? base.NO_NODE
+    let t = rt.host.doc.create_doctype("html", "", "", spare)
     let html = rt.host.doc.create_element("html")
     let head = rt.host.doc.create_element("head")
     rt.host.doc.append(html, head)
@@ -210,6 +225,8 @@ pub fn DOMImplementation_create_html_document(mut rt: js.Runtime, this: Handle, 
     }
     let body = rt.host.doc.create_element("body")
     rt.host.doc.append(html, body)
+    let packed = rt.host.doc.pack_copy(html, mut rt.host.dom.reclaimed)
+    if !packed.is_empty() { html = packed[0]; rt.host.doc.log_restyle() }
     rt.host.doc.adopt(html, doc)
     rt.host.doc.adopt(t, doc)
     rt.host.doc.append(doc, t)

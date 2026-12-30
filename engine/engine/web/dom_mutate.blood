@@ -197,11 +197,11 @@ priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId) {
 /// Removal can return the child to script or leave it in an observer
 /// record. Only a later full collection may recycle its slot.
 priv fn retire_removed(mut rt: js.Runtime, nodes: [base.NodeId]) {
-    if nodes.is_empty() || !collectable_document(rt) { return }
+    if nodes.is_empty() || !track_removals(rt) { return }
     let before = rt.host.dom.retired.len()
     for n in nodes {
         let x: view dom.Node = rt.host.doc.at(n)
-        if x.parent.is_none() && x.host.is_none() && (x.owner == dom.PAGE || rt.host.doc.is_template_owner(x.owner)) {
+        if x.parent.is_none() && x.host.is_none() {
             rt.host.dom.retired.push(n)
         }
     }
@@ -270,7 +270,6 @@ pub fn replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId) {
     let _ = blur_replaced_children(mut rt, parent)
     let gone = remove_children(mut rt, parent)
     finish_replace_all(mut rt, parent, node, gone)
-    retire_removed(mut rt, gone)
 }
 
 priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, gone: Vec<base.NodeId>) {
@@ -290,13 +289,15 @@ priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.N
 }
 
 /// Remove every child without recording it. Quick when nothing has to hear of single nodes.
-priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.NodeId> {
+priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId, immediate: bool = false) -> Vec<base.NodeId> {
     let s: view DomState = rt.host.dom
     let slow = s.live_ranges > 0 || s.live_iterators > 0 || rt.host.doc.shadows > 0 || s.custom.active() || s.watched.len() > 0
     if !slow {
         let list = rt.host.doc.take_children(parent)
         clear_detached_modals(mut rt.host)
         rt.host.after_removal()
+        if rt.host.view.base_node.is_some() && !rt.host.doc.is_connected(rt.host.view.base_node) { find_base(mut rt.host) }
+        if !immediate { retire_removed(mut rt, list) }
         return list
     }
     let out: Vec<base.NodeId> = []
@@ -305,6 +306,7 @@ priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.Nod
         out.push(c)
         take_out(mut rt, c, false)
     }
+    if !immediate { retire_removed(mut rt, out) }
     out
 }
 

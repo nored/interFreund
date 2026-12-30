@@ -70,9 +70,17 @@ YBROWSER_STATE_DIR="$PWD/state" \
 ./interFreund browser.conf
 ```
 
+## Production status
+
+interFreund is experimental. Its HTTPS implementation depends on Blood
+cryptography and TLS libraries that Blood identifies as unaudited.
+The [renderer memory measurements](MEMORY.md) include ARM64 Linux
+container tests. Sustained operation, watchdog restarts and recovery
+after power loss still need verification on a Raspberry Pi Zero 2 W.
+
 ## Compatibility
 
-This is an experimental browser. The current display limit is 1920 × 1080.
+The current display limit is 1920 × 1080.
 Media playback supports Motion JPEG in AVI and 16-bit PCM audio in WAV
 or AVI. MP4 playback is unavailable.
 

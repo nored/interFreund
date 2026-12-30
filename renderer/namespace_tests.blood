@@ -1,0 +1,236 @@
+namespace renderer
+
+priv fn isolated_check(mut p: web.Page, source: str) -> bool {
+    let doc = p.top
+    let h = p.open_world(doc, "reader") ?? return false
+    defer p.close_heap(h)
+    let v = p.runtimes[h.ix].eval_script(source, "reader") ?? return false
+    v.bits == js.TRUE.bits
+}
+
+test "a saved node in another script world survives page replacements" {
+    let p = frame_page("<body><div><math><mn>first</mn></math></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("const box = document.querySelector('div')")?
+    assert isolated_check(mut p, "globalThis.kept = document.querySelector('mn'); kept.tag = 123; true")
+    for _i in 0..30 {
+        let _ = p.evaluate("box.innerHTML = '<math><mn>new</mn></math>'")?
+        p.collect_garbage(p.top)
+    }
+    assert isolated_check(mut p, "!kept.isConnected && kept.textContent === 'first' && kept.tag === 123")
+    assert isolated_check(mut p, "kept = null; true")
+    p.collect_garbage(p.top)
+    assert p.host.doc.nodes.len() < 45
+}
+
+test "parser time replacements are collected after parsing completes" {
+    let p = frame_page("""
+        <body><div></div><script>
+        const box = document.querySelector('div');
+        for (let i=0; i<100; ++i) box.innerHTML = '<math><mn>' + i + '</mn></math>';
+        </script><p>tail</p></body>
+        """)
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    assert p.evaluate("box.textContent === '99' && document.querySelector('p').textContent === 'tail'")? == "true"
+    p.collect_garbage(p.top)
+    let size = p.host.doc.nodes.len()
+    let _ = p.evaluate("for (let i=0; i<75; ++i) box.innerHTML = '<math><mn>' + i + '</mn></math>'")?
+    assert p.host.doc.nodes.len() == size
+    assert p.evaluate("box.textContent === '74' && document.querySelector('p').textContent === 'tail'")? == "true"
+}
+
+test "MathML replacements preserve saved descendants and reuse mixed trees" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let held, writes = 0, errors = 0;
+        function batch() {
+            for (let i=0; i<20; ++i) {
+                box.innerHTML = '<section><math><mrow><mi>x</mi><mo>+</mo><mn>' +
+                    (++writes) + '</mn></mrow></math><svg><rect width="7"/></svg></section>';
+                const n = box.firstChild.firstChild.firstChild.lastChild;
+                if (n.namespaceURI !== 'http://www.w3.org/1998/Math/MathML' ||
+                    n.textContent !== String(writes)) ++errors;
+                if (!held) held = n;
+            }
+        }
+        """)?
+    for _i in 0..30 {
+        let _ = p.evaluate("batch()")?
+        let _ = p.next_frame(mut frames)?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && writes === 600 && held.textContent === '1' && !held.isConnected")? == "true"
+    assert p.host.doc.nodes.len() < 700
+}
+
+test "replaceChildren schedules collection of namespaced nodes without an explicit sweep" {
+    let p = frame_page("<body><div hidden></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        let held, writes = 0, errors = 0;
+        const timer = setInterval(() => {
+            for (let j=0; j<50; ++j) {
+                const n = document.createElementNS('urn:custom','x:item');
+                n.setAttributeNS('urn:label','attr:label',String(++writes));
+                n.textContent = String(writes);
+                if (n.getAttributeNodeNS('urn:label','label').value !== String(writes)) ++errors;
+                box.replaceChildren(n);
+                if (!held) held = n;
+            }
+        }, 10);
+        """)?
+    for _i in 0..20 { assert p.step_time(100_000_000) }
+    assert p.evaluate("""
+        clearInterval(timer);
+        writes === 10000 && !errors && !held.isConnected && held.textContent === '1' &&
+        box.firstChild.getAttributeNS('urn:label','label') === '10000'
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 2000
+}
+
+test "namespace attributes survive detachment without leaking their owners" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        const spaces = [[null,'plain'],['urn:widgets','w:base'],
+            ['http://www.w3.org/1999/xlink','xlink:link'],
+            ['http://www.w3.org/XML/1998/namespace','xml:node'],
+            ['http://www.w3.org/2000/xmlns/','xmlns:tag']];
+        let saved, attr, writes = 0, errors = 0;
+        function batch() {
+            for (const [uri,name] of spaces) {
+                const n = document.createElementNS(uri,name);
+                const a = document.createAttributeNS('urn:attributes','p:flag');
+                a.value = String(++writes);
+                n.setAttributeNodeNS(a);
+                box.appendChild(n);
+                if (n.namespaceURI !== uri || n.nodeName !== name ||
+                    n.getAttributeNS('urn:attributes','flag') !== a.value) ++errors;
+                if (writes === 2) saved = a;
+                else {
+                    if (n.removeAttributeNode(a) !== a || a.ownerElement !== null) ++errors;
+                    if (writes === 3) attr = a;
+                }
+                n.remove();
+            }
+        }
+        """)?
+    for _i in 0..60 {
+        let _ = p.evaluate("batch()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("""
+        !errors && writes === 300 && saved.value === '2' && saved.ownerElement.prefix === 'w' &&
+        saved.ownerElement.namespaceURI === 'urn:widgets' && attr.ownerElement === null && attr.value === '3'
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 70
+}
+
+test "XML parsing and imports preserve saved documents and recycle copies" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div'), parser = new DOMParser();
+        let saved, writes = 0, errors = 0;
+        function batch() {
+            for (let j=0; j<10; ++j) {
+                const x = parser.parseFromString('<r xmlns:p="urn:items"><p:item id="a">' +
+                    (++writes) + '</p:item></r>', 'application/xml');
+                const root = x.documentElement;
+                const n = root.removeChild(root.firstChild);
+                if (!saved) { saved = n; x.tag = 71; }
+                root.innerHTML = '<p:child><![CDATA[ok]]></p:child>';
+                if (root.firstChild.namespaceURI !== 'urn:items' ||
+                    root.firstChild.ownerDocument !== x || root.firstChild.textContent !== 'ok') ++errors;
+                root.appendChild(x.createProcessingInstruction('mode','on'));
+                root.appendChild(x.createCDATASection('end'));
+                const copy = document.importNode(n,true);
+                box.replaceChildren(copy.cloneNode(true));
+                if (box.firstChild.textContent !== String(writes) ||
+                    box.firstChild.namespaceURI !== 'urn:items' || document.getElementById('a') !== box.firstChild) ++errors;
+            }
+        }
+        """)?
+    for _i in 0..25 {
+        let _ = p.evaluate("batch()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("""
+        !errors && writes === 250 && saved.textContent === '1' && saved.ownerDocument.tag === 71 &&
+        saved.ownerDocument.documentElement.firstChild.localName === 'child'
+        """)? == "true"
+    assert p.host.doc.nodes.len() < 450
+    let _ = p.evaluate("saved = null")?
+    p.collect_garbage(p.top)
+    assert p.host.doc.more.is_empty()
+}
+
+test "outerHTML and adjacent markup release old bases and fragment roots" {
+    let p = frame_page("<body><div><i></i></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        function batch() {
+            for (let i=0; i<10; ++i) {
+                box.firstChild.outerHTML = '<math><mn>9</mn></math>';
+                box.insertAdjacentHTML('beforeend','<base href="/sub/">');
+                box.innerHTML = '<i></i>';
+            }
+        }
+        """)?
+    for _i in 0..20 {
+        let _ = p.evaluate("batch()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("document.baseURI === 'https://example.test/' && box.children.length === 1")? == "true"
+    assert p.host.doc.nodes.len() < 300
+}
+
+test "discarded HTML documents return their templates and inert owners" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const parser = new DOMParser();
+        let held, writes = 0, errors = 0;
+        function batch() {
+            for (let i=0; i<10; ++i) {
+                const d = parser.parseFromString('<!doctype html><body><template id="t"><math><mn>' +
+                    (++writes) + '</mn></math></template><i>tail</i>', 'text/html');
+                const t = d.getElementById('t');
+                if (d.body.lastChild.textContent !== 'tail' || t.ownerDocument !== d ||
+                    t.content.firstChild.textContent !== String(writes)) ++errors;
+                if (!held) held = t.content.firstChild;
+            }
+        }
+        """)?
+    for _i in 0..25 {
+        let _ = p.evaluate("batch()")?
+        p.collect_garbage(p.top)
+    }
+    assert p.evaluate("!errors && held.textContent === '1' && held.ownerDocument !== document")? == "true"
+    assert p.host.doc.nodes.len() < 450
+    let _ = p.evaluate("held = null")?
+    p.collect_garbage(p.top)
+    p.collect_garbage(p.top)
+    assert p.host.doc.more.is_empty()
+}

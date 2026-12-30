@@ -159,6 +159,7 @@ priv fn detach_attr_node(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns
         let v = attr_node_value(rt.host.doc, x)
         rt.host.doc.nodes[x.ix].text = move v
         rt.host.doc.nodes[x.ix].host = base.NO_NODE
+        retire_removed(mut rt, [x])
         let _ = list.try_remove(i)
         break
     }

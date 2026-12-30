@@ -39,7 +39,13 @@ pub fn Alive.root(mut a: Alive, d: dom.Document, n: base.NodeId) -> u32 {
 }
 
 priv fn Alive.pin(mut a: Alive, d: dom.Document, n: base.NodeId) {
-    if n.ix < d.nodes.len() { let _ = a.roots.insert(a.root(d, n)) }
+    if n.ix >= d.nodes.len() { return }
+    let root = a.root(d, n)
+    let _ = a.roots.insert(root)
+    // Even a detached child can recover its document through ownerDocument.
+    // Template contents and their host can have different owners.
+    if d.nodes[n.ix].owner != dom.PAGE { let _ = a.roots.insert(d.nodes[n.ix].owner.ix) }
+    if d.nodes[root].owner != dom.PAGE { let _ = a.roots.insert(d.nodes[root].owner.ix) }
 }
 
 /// Pin the nodes of every platform object in arena `f` that was reached.
@@ -63,6 +69,8 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     let d: view dom.Document = h.doc
     a.pin(d, d.root)
     a.pin(d, dom.PAGE)
+    // Each document shares one inert owner across its templates.
+    h.dom.inert.for_each { _, owner => a.pin(d, owner) }
     // What loads or plays will fire events, whoever still knows of it.
     h.view.images.for_each { n, use => if use.ix < h.images.len() && h.images[use.ix].state is .Loading { a.pin(d, base.NodeId { ix: n }) } }
     for r in h.view.scripts.resources { a.pin(d, r.0) }
@@ -71,6 +79,7 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     h.view.scripts.images.for_each { _, nodes => { for n in nodes { a.pin(d, n) } } }
     for x in h.scheduler.alarms {
         if x.doc == h.at && x.kind is .Details | .ScriptFailure { a.pin(d, base.NodeId { ix: x.handle }) }
+        if x.doc == h.at && x.kind is .Breach && x.handle < h.view.csp_told.len() { a.pin(d, h.view.csp_told[x.handle].node) }
     }
     for x in h.view.undecided { a.pin(d, x.0) }
     for s in h.view.scripts.items { a.pin(d, s.node) }
@@ -100,10 +109,8 @@ priv fn pinned(rt: js.Runtime) -> Alive {
     for n in h.dom.custom.queue { a.pin(d, n) }
     for n in h.dom.custom.pending_nodes() { a.pin(d, n) }
     h.dom.attr_nodes.for_each { owner, list => { for x in list { let _ = a.roots.insert(x.ix) }; let _ = owner } }
-    if !h.dom.retired.is_empty() {
-        pin_operations(mut a, h)
-        pin_styles(mut a, rt)
-    }
+    pin_operations(mut a, h)
+    pin_styles(mut a, rt)
     let s: view Slots = h.slots
     for o in s.mutation_observer.at {
         for q in o.queue {
@@ -177,19 +184,21 @@ pub fn mark_trees(mut rt: js.Runtime) -> bool {
 
 /// Forget the wrappers that weren't reached, before their cells are given back.
 pub fn drop_wrappers(mut rt: js.Runtime, partial: bool) {
-    for i in 0..rt.host.bindings.nodes.len() {
-        let o = rt.host.bindings.nodes[i]
-        if o != NO_OBJ && !rt.reached(o) {
-            rt.host.bindings.nodes[i] = NO_OBJ
-            if i < rt.host.doc.nodes.len() && rt.host.doc.nodes[i].name == base.atom.CANVAS {
-                release_canvas(mut rt.host, base.NodeId { ix: i.to_u32() })
-            }
-        }
-    }
-    for w in 0..rt.host.bindings.parked.len() {
-        for i in 0..rt.host.bindings.parked[w].nodes.len() {
-            let o = rt.host.bindings.parked[w].nodes[i]
-            if o != NO_OBJ && !rt.reached(o) { rt.host.bindings.parked[w].nodes[i] = NO_OBJ }
+    let track = track_removals(rt)
+    let active = rt.host.bindings.parked.len()
+    for w in 0..active + 1 {
+        for i in 0..table(rt, w).len() {
+            let o = table(rt, w)[i]
+            if o == NO_OBJ || rt.reached(o) { continue }
+            if w == active { rt.host.bindings.nodes[i] = NO_OBJ }
+            else { rt.host.bindings.parked[w].nodes[i] = NO_OBJ }
+            if i >= rt.host.doc.nodes.len() { continue }
+            let n = base.NodeId { ix: i.to_u32() }
+            if rt.host.doc.is_element(n, base.atom.CANVAS) { release_canvas(mut rt.host, n) }
+            // A script can discard a freshly created tree without ever
+            // attaching it. Partial collections only queue candidates.
+            if track && rt.host.doc.at(n).parent.is_none() && rt.host.doc.at(n).host.is_none() &&
+                n != dom.PAGE && !rt.host.doc.is_template_owner(n) { rt.host.dom.retired.push(n) }
         }
     }
     if !partial { reclaim_markup(mut rt) }
@@ -203,10 +212,13 @@ priv fn table(rt: js.Runtime, w: u64) -> view Vec<u32> {
 /// Detached markup stays intact until a full collection has traced both
 /// JavaScript and native references. A partial collection can have callers
 /// on the native stack that still hold node numbers.
-priv fn collectable_document(rt: js.Runtime) -> bool {
+priv fn track_removals(rt: js.Runtime) -> bool {
     let h: view Host = rt.host
-    !rt.worlds && !h.observe && !h.view.debug_evals && !h.view.retired &&
-        h.doc.is_html(dom.PAGE) && !h.doc.watch_places && h.view.parser.is_empty()
+    !h.observe && !h.view.debug_evals && !h.view.retired && !h.doc.watch_places
+}
+
+priv fn collectable_document(rt: js.Runtime) -> bool {
+    track_removals(rt) && rt.host.view.parser.is_empty() && rt.host.doc.root == dom.PAGE
 }
 
 /// References held outside the binding arenas. These also keep a node's
@@ -253,8 +265,13 @@ priv fn pin_operations(mut a: Alive, h: Host) {
     for x in h.html_api.data {
         for n in [x.restore_focus, x.pop_target, x.command_target, x.toggle.node, x.toggle.source] { a.pin(d, n) }
     }
-    d.parser_forms.for_each { _, n => a.pin(d, n) }
-    d.selected_sources.for_each { _, n => a.pin(d, n) }
+    // Associations wholly within the retiring tree cannot keep it alive.
+    d.parser_forms.for_each { key, n => {
+        if a.root(d, base.NodeId { ix: key }) != a.root(d, n) { a.pin(d, n) }
+    } }
+    d.selected_sources.for_each { key, n => {
+        if n.is_some() && a.root(d, base.NodeId { ix: key }) != a.root(d, n) { a.pin(d, n) }
+    } }
 }
 
 /// Collect ordinary subtrees linked by host pointers as a single unit.
@@ -269,17 +286,16 @@ priv fn can_release(h: Host, root: base.NodeId, mut parts: Vec<base.NodeId>) -> 
         let n = top
         while n.is_some() {
             let x: view dom.Node = d.at(n)
-            if x.owner != dom.PAGE && !d.is_template_owner(x.owner) ||
-                x.flags & (dom.F_TOP | dom.F_FOCUS | dom.F_ACTIVE | dom.F_HOVER) != 0 ||
-                d.selected_sources.contains(n.ix) { return false }
+            if x.flags & (dom.F_TOP | dom.F_FOCUS | dom.F_ACTIVE | dom.F_HOVER) != 0 { return false }
+            // Namespaces describe element and attribute names. Ownership
+            // follows the same parent and host links in every namespace.
             if x.kind is .Element {
-                if !(x.ns is .Html | .Svg) || d.is_element(n, base.atom.BASE) { return false }
                 if x.shadow.is_some() { parts.push(x.shadow) }
                 if x.content.is_some() { parts.push(x.content) }
                 if h.dom.attr_nodes.get_view(n.ix) is .Some(attrs) {
                     for j in 0..attrs.len() { parts.push(attrs[j]) }
                 }
-            } else if !(x.kind is .Text | .Comment | .Fragment | .Attribute) { return false }
+            } else if x.kind is .Document && (n == dom.PAGE || !d.more.contains(n.ix)) { return false }
             n = d.next_in(n, top)
         }
     }
@@ -290,6 +306,11 @@ priv fn clear_markup_state(mut rt: js.Runtime, root: base.NodeId) {
     let n = root
     while n.is_some() {
         let key = html_key(rt.host, n)
+        if rt.host.doc.at(n).kind is .Document {
+            let _ = rt.host.doc.more.remove(n.ix)
+            if rt.host.dom.inert.remove(n.ix) is .Some(owner) { rt.host.dom.retired.push(owner) }
+            let _ = rt.host.view.written.remove(n.ix)
+        }
         if rt.host.doc.at(n).ns is .Svg {
             let _ = rt.host.view.svg_clocks.remove(n.ix)
             if rt.host.view.scripts.timing.remove(n.ix).is_some() {
@@ -323,6 +344,7 @@ priv fn clear_markup_state(mut rt: js.Runtime, root: base.NodeId) {
         }
         let _ = rt.host.html_api.trusted_scripts.remove(n.ix)
         let _ = rt.host.doc.parser_forms.remove(n.ix)
+        let _ = rt.host.doc.selected_sources.remove(n.ix)
         let _ = rt.host.doc.unstyled.remove(n.ix)
         let _ = rt.host.cssom.scrolls.remove((rt.host.at, n.ix))
         let _ = rt.host.view.images.remove(n.ix)
@@ -334,8 +356,11 @@ priv fn clear_markup_state(mut rt: js.Runtime, root: base.NodeId) {
 priv fn reclaim_markup(mut rt: js.Runtime) {
     if rt.host.dom.retired.is_empty() || !collectable_document(rt) { return }
     let a = pinned(rt)
-    for i in 0..rt.host.bindings.nodes.len() {
-        if rt.host.bindings.nodes[i] != NO_OBJ { a.pin(rt.host.doc, base.NodeId { ix: i.to_u32() }) }
+    // Whichever world last ran, every surviving wrapper owns its tree.
+    for w in 0..rt.host.bindings.parked.len() + 1 {
+        for i in 0..table(rt, w).len() {
+            if table(rt, w)[i] != NO_OBJ { a.pin(rt.host.doc, base.NodeId { ix: i.to_u32() }) }
+        }
     }
     let dead: Vec<base.NodeId> = []
     let seen: Set<u32> = Set.new()
