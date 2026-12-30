@@ -129,18 +129,20 @@ pub fn Node_set_text_content(mut rt: js.Runtime, this: base.NodeId, v: Option<st
     Node_set_node_value(mut rt, this, v)
 }
 
-/// A single text child can use the same storage if no one can observe
-/// its identity. A wrapper, even one since collected, extends nodes.
-/// Other DOM objects can hold a node number without ever wrapping it.
-priv fn private_text(rt: js.Runtime, n: base.NodeId) -> bool {
+/// These objects can retain node numbers without ever wrapping the nodes.
+priv fn private_children(rt: js.Runtime, n: base.NodeId) -> bool {
     let h: view Host = rt.host
-    let child = h.doc.at(n).first
-    if child.is_none() || child != h.doc.at(n).last || !(h.doc.at(child).kind is .Text) ||
-        child.ix < h.bindings.nodes.len() || rt.worlds || h.documents() != 1 || h.observe ||
+    if rt.worlds || h.documents() != 1 || h.observe ||
         h.view.debug_evals || h.doc.shadows != 0 || h.dom.custom.active() { return false }
     if h.doc.at(n).name == base.atom.STYLE || h.doc.at(n).name == base.atom.SCRIPT { return false }
     h.dom.observers == 0 && h.dom.live_iterators == 0 && h.slots.abstract_range.at.is_empty() &&
         h.slots.tree_walker.at.is_empty() && h.slots.caret_position.at.is_empty() && h.slots.x_path_result.at.is_empty()
+}
+
+priv fn private_text(rt: js.Runtime, n: base.NodeId) -> bool {
+    let child = rt.host.doc.at(n).first
+    child.is_some() && child == rt.host.doc.at(n).last && rt.host.doc.at(child).kind is .Text &&
+        child.ix >= rt.host.bindings.nodes.len() && private_children(rt, n)
 }
 
 /// "String replace all".

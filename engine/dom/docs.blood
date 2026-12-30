@@ -389,6 +389,71 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
     out
 }
 
+/// Remap a link within the parser's temporary suffix. The fragment itself
+/// is discarded, so its children become detached roots for insertion.
+priv fn packed_link(link: base.NodeId, first: u64, slots: [base.NodeId]) -> base.NodeId {
+    if link.is_none() { return base.NO_NODE }
+    let offset = link.ix.to_u64() - first
+    if offset == slots.len() { base.NO_NODE } else { slots[offset] }
+}
+
+/// Only for detached trees that the caller has proved unobservable. The
+/// parser appended a temporary root and a fragment around the fresh nodes.
+/// Move each node once, into a spare slot or down over the temporary root.
+pub fn Document.pack_fragment(mut d: Document, start: u64, fragment: base.NodeId,
+    gone: [base.NodeId], mut free: Vec<base.NodeId>) -> Vec<base.NodeId> {
+    let old = free.len()
+    for root in gone {
+        let at = root
+        while at.is_some() {
+            free.push(at)
+            at = d.next_in(at, root)
+        }
+    }
+    for i in old..free.len() {
+        reindex_id(mut d, free[i], base.NO_ATOM)
+        d.nodes[free[i].ix] = Node { kind: .Text }
+    }
+    // Earlier mutation records refer to the outgoing identities.
+    if !free.is_empty() { d.log_restyle() }
+    if fragment.is_none() { return [] }
+    let first = start + 1
+    let keep = start
+    let slots: Vec<base.NodeId> = []
+    for _i in first..fragment.ix.to_u64() {
+        if free.is_empty() {
+            slots.push(base.NodeId { ix: keep.to_u32() })
+            keep += 1
+        } else { slots.push(free.pop() ?? base.NO_NODE) }
+    }
+    let added: Vec<base.NodeId> = []
+    let child = d.at(fragment).first
+    while child.is_some() {
+        added.push(packed_link(child, first, slots))
+        child = d.at(child).next
+    }
+    for i in 0..slots.len() {
+        let source = base.NodeId { ix: (first + i).to_u32() }
+        let id = d.at(source).id
+        reindex_id(mut d, source, base.NO_ATOM)
+        let node = std.mem.replace(mut d.nodes[source.ix], Node { kind: .Text })
+        node.first = packed_link(node.first, first, slots)
+        node.last = packed_link(node.last, first, slots)
+        node.parent = packed_link(node.parent, first, slots)
+        if node.parent.is_none() {
+            node.prev = base.NO_NODE
+            node.next = base.NO_NODE
+        } else {
+            node.prev = packed_link(node.prev, first, slots)
+            node.next = packed_link(node.next, first, slots)
+        }
+        d.nodes[slots[i].ix] = move node
+        reindex_id(mut d, slots[i], id)
+    }
+    d.nodes.truncate(keep)
+    added
+}
+
 test "ids are found in tree order, only in their own tree" {
     let d = Document.new()
     let root = d.root

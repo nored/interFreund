@@ -34,6 +34,30 @@ The text case still allocated decimal strings. The collector compacts string
 storage when it exceeds 1 MiB or a quarter of the script limit. The short
 run did not reach that threshold.
 
+## Repeated innerHTML replacement
+
+The same macOS development build ran four offline pages at 96 by 64 pixels.
+Each page alternated writes between two containers every 10 ms of virtual
+time. The driver requested a frame every 100 ms and collected garbage every
+1,000 writes. The table counts allocated DOM slots, including detached nodes.
+
+| Content | Before reuse at 5,000 writes | With reuse at 5,000 writes | With reuse at 100,000 writes |
+| --- | ---: | ---: | ---: |
+| Decimal counter | 15,006 | 8 | 8 |
+| Counter in a span with a class | 20,006 | 10 | 10 |
+| Paragraph with bold text, a line break and emphasis | 40,006 | 18 | 18 |
+| Alternating bold and italic fragments of different lengths | 21,672 | 11 | 11 |
+
+With reuse, each count stayed constant across all 100 samples. The largest
+sample of resident memory across the four cases was 26,116,096 bytes.
+JavaScript strings still consume space between collections.
+
+The parser used to leave a temporary HTML root, a fragment and the outgoing
+children in the document arena on each replacement. The renderer now drops
+the temporary nodes and reuses private slots for ordinary HTML content.
+Saved elements, static query results and mutation records must continue
+to refer to the outgoing nodes.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated
@@ -42,8 +66,10 @@ run did not reach that threshold.
   latest 64 units for matching source, document URL and realm. It skips
   declarations, nested functions, template literals and debugging or
   coverage runs.
-* Scripts can retain detached nodes and observe child replacement. The
-  document still allocates nodes when it cannot rule out such observers.
+* The general DOM arena still retains detached nodes. The innerHTML
+  optimization excludes active content, controls, shadow trees, multiple
+  documents and pages with mutation observers. It also excludes cases
+  where rendering or script state could still refer to the old nodes.
   The iframe test checks that 12 replacements reuse pixel storage. It
   does not measure all retained document or media records.
 * Sustained operation on a Zero 2 W remains unverified. Board measurements

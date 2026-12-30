@@ -30,6 +30,10 @@ Use Blood 0.0.21 on 64-bit ARM Linux. The generic CPU target supports
 Cortex-A53 processors. The [Blood packages](vendor/README.md) are part of
 the workspace.
 
+Build both executables in a fresh checkout of the same commit. Keep the
+commit ID and the checksums of the finished binaries in `interFreund.sha256`
+alongside the pair. Verify them before packaging the image.
+
 ```sh
 export BLOOD_CPU=generic
 blood check
@@ -38,6 +42,10 @@ blood test display playback renderer engine engine/netio engine/base engine/dom 
   engine/fonts engine/html engine/layout engine/net engine/paint --timeout 60
 blood build display.main -o interFreund
 blood build renderer.main -o interFreund-page
+strip interFreund interFreund-page
+printf '# %s\n' "$(git rev-parse HEAD)" > interFreund.sha256
+sha256sum interFreund interFreund-page >> interFreund.sha256
+sha256sum -c interFreund.sha256
 ```
 
 ## First run

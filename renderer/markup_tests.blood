@@ -1,0 +1,75 @@
+namespace renderer
+
+test "repeated innerHTML writes with changing structure keep a bounded node count" {
+    let p = frame_page("<body><div></div><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const boxes = document.querySelectorAll('div');
+        let calls = 0;
+        const timer = setInterval(() => {
+            const box = boxes[++calls % 2];
+            switch (calls % 5) {
+                case 0: box.innerHTML = ''; break;
+                case 1: box.innerHTML = String(calls); break;
+                case 2: box.innerHTML = '<span class="label">' + calls + '</span>'; break;
+                case 3: box.innerHTML = '<p><b>' + calls + '</b><br><em>ok</em></p>'; break;
+                case 4: box.innerHTML = '<i>A &amp; B</i>!'; break;
+            }
+        }, 10);
+        """)?
+    let initial = p.host.doc.nodes.len()
+    for _i in 0..100 {
+        assert p.step_time(100_000_000)
+        let _ = p.next_frame(mut frames)?
+        assert p.host.doc.nodes.len() <= initial + 12
+    }
+    assert p.evaluate("clearInterval(timer); calls")? == "1000"
+    assert p.evaluate("boxes[0].innerHTML === '' && boxes[1].innerHTML === '<i>A &amp; B</i>!'")? == "true"
+}
+
+test "reused markup preserves sibling order, id lookup and painted style" {
+    let p = frame_page("<body style='margin:0'><div></div></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const box = document.querySelector('div');
+        box.innerHTML = '<div id="old" style="height:20px;background:red"></div>';
+        """)?
+    let .Some(red) = p.next_frame(mut frames)? else { assert false; return }
+    assert red.px[0] == 255 && red.px[2] == 0
+    let _ = p.evaluate("""
+        box.innerHTML = '<div id="new" style="height:20px;background:blue"><i>a</i><b>b</b></div><br>';
+        """)?
+    let .Some(blue) = p.next_frame(mut frames)? else { assert false; return }
+    assert blue.px[0] == 0 && blue.px[2] == 255
+    assert p.evaluate("""
+        document.getElementById('old') === null && document.getElementById('new') === box.firstChild &&
+        box.firstChild.lastChild.previousSibling.textContent === 'a' &&
+        box.firstChild.firstChild.nextSibling.textContent === 'b' && box.lastChild.tagName === 'BR'
+        """)? == "true"
+}
+
+test "innerHTML preserves old wrappers, static lists and mutation records" {
+    let p = frame_page("<body><div></div></body>")
+    defer p.close()
+    p.wait(.Load, 5000)?
+    assert p.evaluate("""
+        const box = document.querySelector('div');
+        box.innerHTML = '<b>first</b>';
+        const saved = box.firstChild;
+        box.innerHTML = '<b>second</b>';
+        const snapshot = box.querySelectorAll('b');
+        box.innerHTML = '<b>third</b>';
+        const obs = new MutationObserver(() => {});
+        obs.observe(box, {childList:true});
+        box.innerHTML = '<b>fourth</b>';
+        const record = obs.takeRecords()[0];
+        saved.parentNode === null && saved.textContent === 'first' &&
+        snapshot[0].parentNode === null && snapshot[0].textContent === 'second' &&
+        record.removedNodes[0].textContent === 'third' && record.addedNodes[0] === box.firstChild &&
+        box.firstChild.textContent === 'fourth'
+        """)? == "true"
+}

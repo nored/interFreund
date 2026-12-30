@@ -117,8 +117,74 @@ priv fn content_target(d: dom.Document, n: base.NodeId) -> base.NodeId {
 
 pub fn set_inner_html(mut rt: js.Runtime, n: base.NodeId, text: str, shadows: bool) fails { js.Throw } {
     let target = content_target(rt.host.doc, n)
+    let first = rt.host.doc.nodes.len()
     let f = if text.is_empty() { base.NO_NODE } else { parse_markup(mut rt, n, text, shadows)? }
+    if !shadows && target == n && reuse_markup(mut rt, n, first, f) { return }
     replace_all(mut rt, target, f)
+}
+
+/// Restrict reuse to ordinary HTML content with no control state, resource
+/// loads, event handlers, custom element reactions or separate subtrees.
+priv fn passive_node(d: dom.Document, i: u32) -> bool {
+    let node: view dom.Node = d.nodes[i]
+    if node.owner != dom.PAGE || node.host.is_some() || node.content.is_some() || node.shadow.is_some() { return false }
+    if node.kind is .Text | .Comment { return true }
+    if !(node.kind is .Element) || !(node.ns is .Html) || (node.flags != 0 && node.flags != dom.F_PARSER_OPEN) { return false }
+    if !(d.atoms.text(node.name) is "div" | "span" | "p" | "br" | "hr" | "b" | "i" | "u" | "s" | "em" | "strong" |
+        "small" | "sub" | "sup" | "time" | "mark" | "code" | "pre" | "section" | "article" | "header" | "footer" |
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "table" | "thead" |
+        "tbody" | "tfoot" | "tr" | "td" | "th") { return false }
+    for a in node.attrs {
+        let name = d.atoms.text(a.name)
+        if !(name is "id" | "class" | "title" | "lang" | "dir" | "style" | "role" | "datetime") &&
+            !name.starts_with("data-") && !name.starts_with("aria-") { return false }
+    }
+    true
+}
+
+priv fn reusable_children(rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {
+    let h: view Host = rt.host
+    let d: view dom.Document = h.doc
+    if !private_children(rt, n) || !d.is_html(dom.PAGE) || d.watch_places || !h.view.parser.is_empty() ||
+        !d.is_connected(n) || !passive_node(d, n.ix) && !d.is_element(n, base.atom.BODY) ||
+        !h.cssom.anims.is_empty() || !h.cssom.watchers.is_empty() || !h.cssom.scrolls.is_empty() ||
+        !d.registries.is_empty() || !d.unstyled.is_empty() || !h.view.csp.is_empty() { return false }
+    // The parser appends a temporary html root, its new nodes, then the
+    // fragment. Reject any other allocation or detached parser residue.
+    if f.is_some() {
+        if f.ix + 1 != d.nodes.len() || f.ix <= first || first < h.bindings.nodes.len() ||
+            !d.is_element(base.NodeId { ix: first.to_u32() }, base.atom.HTML) || !d.nodes[first].attrs.is_empty() { return false }
+        let count = first + 1
+        let at = d.at(f).first
+        while at.is_some() {
+            if at.ix <= first || at.ix >= f.ix || !passive_node(d, at.ix) { return false }
+            count += 1
+            at = d.next_in(at, f)
+        }
+        if count != f.ix { return false }
+    }
+    // A wrapper extends the table even after collection. A static NodeList
+    // can still expose a descendant without having created its wrapper.
+    let at = d.at(n).first
+    while at.is_some() {
+        if at.ix < h.bindings.nodes.len() || !passive_node(d, at.ix) { return false }
+        at = d.next_in(at, n)
+    }
+    for list in h.slots.node_list.at {
+        if list.f.kind is .Fixed {
+            for item in list.f.items { if item != n && d.is_inclusive_ancestor(n, item) { return false } }
+        }
+    }
+    true
+}
+
+priv fn reuse_markup(mut rt: js.Runtime, n: base.NodeId, first: u64, f: base.NodeId) -> bool {
+    if !reusable_children(rt, n, first, f) { return false }
+    let gone = remove_children(mut rt, n)
+    let added = rt.host.doc.pack_fragment(first, f, gone, mut rt.host.dom.markup_slots)
+    if !added.is_empty() { insert_all(mut rt, n, added, base.NO_NODE, false) }
+    else if !gone.is_empty() { children_changed(mut rt, n) }
+    true
 }
 
 pub fn Element_set_inner_html(mut rt: js.Runtime, this: base.NodeId, v: str) fails { js.Throw } { set_inner_html(mut rt, this, v, false)? }

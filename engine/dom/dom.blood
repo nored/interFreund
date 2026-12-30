@@ -1,5 +1,5 @@
 /// The document tree. Nodes live in one arena and are named by `base.NodeId`, so a node costs one
-/// allocation-free slot and links are 4 bytes. Nodes are never freed while the document lives.
+/// allocation-free slot and links are 4 bytes. Exposed node numbers remain stable.
 namespace dom
 
 @derive(Copy, Eq, Hash, Show)
