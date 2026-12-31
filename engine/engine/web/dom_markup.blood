@@ -147,7 +147,7 @@ pub fn set_inner_html(mut rt: js.Runtime, n: base.NodeId, text: str, shadows: bo
         retire_removed(mut rt, [f])
     }
     replace_all(mut rt, target, f)
-    if track_removals(rt) && rt.host.doc.nodes.len() / 512 > first / 512 { rt.want_gc() }
+    if track_removals(rt) && rt.host.doc.nodes.len() / 512 > first / 512 { rt.want_full_gc() }
 }
 
 /// Restrict reuse to ordinary HTML content with no control state, resource

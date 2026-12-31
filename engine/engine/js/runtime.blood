@@ -280,8 +280,8 @@ pub linear struct Runtime {
     /// Collect at every eligible call, back edge and job. See tests/test262/stress.sh.
     pub gc_stress: bool = false
     pub gc_due: bool
-    /// A young collection under pressure retained the suspended native's
-    /// older garbage. Revisit it at the next unrestricted safepoint.
+    /// Full collections requested by the host or by heap pressure must
+    /// survive a young collection under a suspended native caller.
     priv full_due: bool = false
     pub debt: u64
     pub gc_at: u64

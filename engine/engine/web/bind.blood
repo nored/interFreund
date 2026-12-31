@@ -328,6 +328,14 @@ pub fn missing(mut rt: js.Runtime) fails { js.Throw } { fail rt.type_error("Unkn
 
 pub fn new_wrapper(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 {
     web.sync_world(mut rt)
+    // JS charges only the small wrapper. Its native node, event or other
+    // backing object can be much larger, even without any DOM mutations.
+    rt.host.bindings.wrappers_since_gc += 1
+    // Allow 512 wrappers at the default 4 MiB threshold. Scale with the
+    // live heap so the cost of tracing long-lived objects stays bounded.
+    if rt.host.bindings.wrappers_since_gc >= std.num.max(512, rt.gc_at / 8192) {
+        rt.want_full_gc()
+    }
     let cached = rt.host.bindings.wrapper_shapes[cls]
     let ref = js.Value.raw((rt.host.bindings.world.to_u64() << web.WORLD_SHIFT) | (cls.to_u64() << 32) | ix.to_u64())
     if cached != 0 {

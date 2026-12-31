@@ -185,6 +185,7 @@ pub fn mark_trees(mut rt: js.Runtime) -> bool {
 /// Forget the wrappers that weren't reached, before their cells are given back.
 pub fn drop_wrappers(mut rt: js.Runtime, partial: bool) {
     let track = track_removals(rt)
+    let before = rt.host.dom.retired.len()
     let active = rt.host.bindings.parked.len()
     for w in 0..active + 1 {
         for i in 0..table(rt, w).len() {
@@ -201,7 +202,12 @@ pub fn drop_wrappers(mut rt: js.Runtime, partial: bool) {
                 n != dom.PAGE && !rt.host.doc.is_template_owner(n) { rt.host.dom.retired.push(n) }
         }
     }
-    if !partial { reclaim_markup(mut rt) }
+    if partial {
+        if rt.host.dom.retired.len() > before { rt.want_full_gc() }
+    } else {
+        rt.host.bindings.wrappers_since_gc = 0
+        reclaim_markup(mut rt)
+    }
 }
 
 /// The wrappers of each world by node: the last table is the one in use.

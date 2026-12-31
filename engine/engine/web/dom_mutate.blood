@@ -205,7 +205,7 @@ priv fn retire_removed(mut rt: js.Runtime, nodes: [base.NodeId]) {
             rt.host.dom.retired.push(n)
         }
     }
-    if rt.host.dom.retired.len() / 256 > before / 256 { rt.want_gc() }
+    if rt.host.dom.retired.len() / 256 > before / 256 { rt.want_full_gc() }
 }
 
 /// "Remove": take `n` out of its parent, which it has.

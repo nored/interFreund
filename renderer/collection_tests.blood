@@ -1,0 +1,63 @@
+namespace renderer
+
+test "a timer can discard newly created elements without touching the document" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        const kept = document.createElement('span');
+        kept.sequence = 42;
+        let total = 0;
+        const timer = setInterval(() => {
+            for (let i=0; i<100; ++i) document.createElement('div');
+            total += 100;
+        }, 10);
+        """)?
+    for _i in 0..50 { assert p.step_time(100_000_000) }
+    assert p.host.doc.nodes.len() < 2048
+    assert p.evaluate("""
+        clearInterval(timer);
+        document.body.appendChild(kept);
+        total === 50000 && kept.sequence === 42 && document.body.firstChild === kept
+        """)? == "true"
+}
+
+test "event stream reconnects reuse event slots without a forced collection" {
+    let p = frame_page("<body></body>")
+    defer p.close()
+    let frames = web.FrameState.new()
+    assert first_frame(mut p, mut frames)
+    let _ = p.evaluate("""
+        let messages = 0, errors = 0, first;
+        const stream = new EventSource('/events');
+        stream.onmessage = e => { if (!first) first = e; ++messages; };
+        stream.onerror = () => ++errors;
+        """)?
+    for _i in 0..2000 {
+        let id = net.ReqId { raw: p.host.io.next_id }
+        assert p.host.loads.contains(id.raw)
+        let head = net.Head { status: 200, status_text: "OK", url: "https://example.test/events", redirected: false,
+            headers: [net.Header { name: "content-type", value: "text/event-stream" }], protocol: "http/1.1" }
+        p.host.on_event(.Head { id, head: move head })
+        p.host.on_event(.Done { id, bytes: b"retry: 100\nid: 7\ndata: new\n\n".to_vec() })
+        while !p.host.bound.is_empty() { assert p.pump(std.perf.now_ns() + 100_000_000) }
+        assert p.step_time(100_000_000)
+        assert p.host.io.next_id > id.raw
+    }
+    assert p.host.active == 1
+    assert p.host.slots.event.at.len() < 2048
+    let roots = timer_roots(p)
+    assert p.evaluate("""
+        stream.close();
+        messages === 2000 && errors === 2000 && first.target === stream &&
+        first.lastEventId === '7' && first.data === 'new' && stream.readyState === 2 &&
+        performance.getEntriesByType('resource').length === 250
+        """)? == "true"
+    let id = net.ReqId { raw: p.host.io.next_id }
+    p.host.on_event(.Failed { id, kind: .Aborted, message: "closed" })
+    assert p.pump(std.perf.now_ns() + 100_000_000)
+    assert p.step_time(500_000_000)
+    assert p.host.active == 0
+    assert timer_roots(p) + 1 == roots
+}

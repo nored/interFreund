@@ -201,6 +201,50 @@ In four seconds, a page with a timer that only incremented a counter
 produced one initial frame. A page that also changed its visible content
 once produced two frames in the same interval.
 
+## Unattached elements and EventSource reconnects
+
+A page that only called `createElement` kept 50,005 DOM slots after
+50,000 calls. No removal occurred to request collection. The JavaScript
+heap counted the small wrapper objects and missed the larger native
+allocations behind them. A partial collection could also queue detached
+trees and clear the pending collection request before reclaiming them.
+
+The runtime now requests a full collection after 512 new browser object
+wrappers at the default heap threshold. The interval grows with the heap.
+A partial collection preserves the request until the native caller
+returns. This also covers events that accumulate as streams reconnect.
+The tests in `renderer/collection_tests.blood` keep an unattached element
+and a message event across collections. They check that the element can
+still be inserted and that closing the stream releases its request.
+
+The Mac Pro ran fresh ARM64 Linux builds of `9cb6519` and the patched
+source side by side. Each build ran three pages in a container limited to
+two CPUs and 256 MiB with no swap. Each page had a 96 by 64 pixel viewport.
+The table gives peak renderer RSS and process CPU time in that run.
+
+| Work | Previous RSS | Patched RSS | Previous CPU seconds | Patched CPU seconds |
+| --- | ---: | ---: | ---: | ---: |
+| One million unused elements | 112.2 MiB | 21.5 MiB | 0.93 | 1.96 |
+| 4,000 responses with automatic retries | 25.6 MiB | 22.6 MiB | 0.98 | 0.98 |
+| 4,000 responses with streams reopened by script | 28.7 MiB | 22.2 MiB | 0.84 | 0.89 |
+
+The element page created 1,000 elements per timer callback. The stream
+pages used 16 concurrent sources and short `data:` responses. Each
+response contained one message, an event ID and a retry interval.
+
+In a longer run the patched renderer used 22,420 KiB at both five and
+ten million unused elements. A script that repeatedly closed and reopened
+streams used 22,892 KiB at 30,000 responses and 23,052 KiB at 60,000.
+
+A separate HTTP server on the container's loopback interface closed each
+response after one message. With 16 concurrent sources and automatic
+retries, the previous renderer grew from 29,736 KiB at 10,000 responses
+to 36,684 KiB at 20,000. The patched renderer grew from 23,688 KiB to
+23,912 KiB over the same interval. With 64 concurrent sources, every
+sample from 50,000 through 100,000 responses measured 24,836 KiB.
+This run lasted 159 seconds and used plain HTTP on loopback. It did
+not exercise TLS or a physical network link.
+
 ## Remaining risks
 
 * The runtime retains linked scripts for the life of the realm. Repeated

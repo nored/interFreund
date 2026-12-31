@@ -58,6 +58,7 @@ priv fn use_world(mut b: Bindings, w: u32) {
     let parked = std.mem.take(mut b.parked)
     std.mem.swap(mut b, mut parked[w])
     // What the heap shares goes along.
+    std.mem.swap(mut b.wrappers_since_gc, mut parked[w].wrappers_since_gc)
     std.mem.swap(mut b.tags, mut parked[w].tags)
     std.mem.swap(mut b.style_names, mut parked[w].style_names)
     b.ce_depth = parked[w].ce_depth

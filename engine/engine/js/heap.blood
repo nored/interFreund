@@ -486,6 +486,14 @@ pub fn Runtime.want_gc(mut rt: Runtime) {
     rt.fuel = 0
 }
 
+/// Native state can outlive a young collection. Wait until no native
+/// caller holds bare values before collecting the entire heap.
+pub fn Runtime.want_full_gc(mut rt: Runtime) {
+    if rt.full_due { return }
+    rt.full_due = true
+    rt.fuel = 0
+}
+
 /// Steps until the next look at the clock and the collector. A collection that has to wait asks again
 /// with the next memory it needs (`charge`), or then.
 @inline(always)
@@ -683,7 +691,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     // collection can clear that provisional failure. Never resume the
     // interrupted task: only set_deadline can clear terminated.
     if !partial && rt.full_due && rt.live_bytes <= rt.heap_limit { rt.out_of_memory = false }
-    rt.full_due = partial && heap_pressure(rt)
+    rt.full_due = partial && (rt.full_due || heap_pressure(rt))
     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
 }
 

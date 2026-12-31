@@ -111,6 +111,8 @@ pub struct Bindings {
     /// `style_names` is the world's own; `sync_world` puts the right ones here.
     pub world: u32 = 0
     pub realm: u32 = 0
+    /// Wrappers created across all worlds since the last full collection.
+    pub wrappers_since_gc: u64 = 0
     /// Of the whole heap: the worlds, and the bindings of those not in use, by number.
     pub worlds: Vec<World> = []
     pub parked: Vec<Bindings> = []
