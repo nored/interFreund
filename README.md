@@ -1,5 +1,9 @@
 # interFreund
 
+**Sponsor this project**
+
+[![Support interFreund on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/C0S52DDZKB)
+
 interFreund is a small, general-purpose web browser for Linux edge systems.
 It is written in [Blood](https://github.com/anomalyco/blood) and runs in a
 Wayland session. It opens one configured URL in a full-screen window.
